@@ -67,6 +67,17 @@ class GoogleDriveBackupTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Desktop app"):
             drive.store_oauth_client(client)
 
+    def test_backup_encryption_hides_plaintext_and_detects_tampering(self):
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        key = AESGCM.generate_key(bit_length=256)
+        encrypted = drive.encrypt_backup_file(self.db, self.root / "encrypted.bin", key)
+        payload = encrypted.read_bytes()
+        self.assertNotIn(b"TEST ONLY", payload)
+        self.assertEqual(drive.decrypt_backup_bytes(payload, key), self.db.read_bytes())
+        damaged = payload[:-1] + bytes([payload[-1] ^ 1])
+        with self.assertRaises(Exception):
+            drive.decrypt_backup_bytes(damaged, key)
+
     def test_upload_refuses_unverified_or_changed_backup_before_network(self):
         with self.assertRaisesRegex(ValueError, "verified"):
             drive.upload_backup(self.db, {"integrity": "failed", "size": self.db.stat().st_size})
