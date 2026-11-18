@@ -202,7 +202,6 @@ def upload_backup(backup_path: str | os.PathLike[str], report: dict[str, Any] | 
         raise ValueError("Only a locally verified, unchanged backup can be uploaded.")
     service, deps = drive_service()
     MediaFileUpload = deps[5]
-    AESGCM = deps[7]
     keyring = deps[0]
     # Encrypt every archive before it leaves this computer. The AES-256 key
     # is kept in Windows Credential Manager via keyring, never beside the DB.
@@ -212,7 +211,9 @@ def upload_backup(backup_path: str | os.PathLike[str], report: dict[str, Any] | 
     else:
         encryption_key = AESGCM.generate_key(bit_length=256)
         keyring.set_password(KEYRING_SERVICE, "backup-encryption-key", encryption_key.hex())
-    nonce = secrets.token_bytes(12)
+    current_report = database_report(path)
+    if current_report["sha256"] != report["sha256"] or current_report["tables"] != report["tables"]:
+        raise ValueError("The backup changed after verification; create a fresh backup before uploading.")
     encrypted_path = path.with_name(path.name + ".vbccpas.enc")
     try:
         encrypt_backup_file(path, encrypted_path, encryption_key)
