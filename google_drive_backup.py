@@ -74,7 +74,7 @@ def store_oauth_client(source_json: str | os.PathLike[str]) -> Path:
 
 
 def _credentials():
-    keyring, Request, Credentials, InstalledAppFlow, build, MediaFileUpload, MediaIoBaseDownload = _load_google_dependencies()
+    keyring, Request, Credentials, InstalledAppFlow, build, MediaFileUpload, MediaIoBaseDownload, AESGCM = _load_google_dependencies()
     token_text = keyring.get_password(KEYRING_SERVICE, KEYRING_USER)
     creds = None
     if token_text:
