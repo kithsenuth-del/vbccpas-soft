@@ -7,6 +7,7 @@ import sys
 import threading
 import webbrowser
 import subprocess
+import threading
 try:
     from build_info import BUILD_COMMIT
 except ImportError:
@@ -18,6 +19,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import main as desktop
 import problem_checker
+import google_drive_backup as drive_backup
 
 
 class UnifiedApp(desktop.App):
@@ -109,6 +111,14 @@ class UnifiedApp(desktop.App):
                    style="Rounded.TButton").pack(side=tk.LEFT, padx=8)
         ttk.Button(actions, text="Recover Passkey Setup",
                    command=self.recover_passkey_setup,
+                   style="Rounded.TButton").pack(side=tk.LEFT, padx=8)
+        drive_actions = tk.Frame(frame, bg=self.colors["bg"])
+        drive_actions.pack(fill=tk.X, padx=28, pady=(4, 8))
+        ttk.Button(drive_actions, text="Connect to Google Drive",
+                   command=self.connect_google_drive,
+                   style="Rounded.TButton").pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Button(drive_actions, text="Back Up to Google Drive",
+                   command=self.backup_to_google_drive,
                    style="Rounded.TButton").pack(side=tk.LEFT, padx=8)
         self.diagnostic_output = tk.Text(
             frame, height=22, wrap=tk.WORD, bg="#171719", fg="#f3eee6",
@@ -340,6 +350,75 @@ class UnifiedApp(desktop.App):
                 + str(exc),
                 parent=self.root,
             )
+
+
+    def _drive_task_finished(self, success, title, message):
+        def show_result():
+            if success:
+                messagebox.showinfo(title, message, parent=self.root)
+            else:
+                messagebox.showerror(title, message, parent=self.root)
+        self.root.after(0, show_result)
+
+    def connect_google_drive(self):
+        """Configure the user's desktop OAuth file, then authorise in a worker."""
+        client_file = drive_backup.credentials_path()
+        if not client_file.is_file():
+            selected = filedialog.askopenfilename(
+                parent=self.root, title="Select Google OAuth desktop credentials",
+                filetypes=[("Google OAuth JSON", "*.json"), ("All files", "*.*")],
+            )
+            if not selected:
+                return
+            try:
+                drive_backup.store_oauth_client(selected)
+            except Exception as exc:
+                messagebox.showerror("Google Drive setup failed", str(exc), parent=self.root)
+                return
+
+        def worker():
+            try:
+                service, _ = drive_backup.drive_service()
+                drive_backup._ensure_archive_folder(service)
+                self._drive_task_finished(
+                    True, "Google Drive connected",
+                    "VBCCPAS Soft is authorised. Its private archive folder is ready. "
+                    "Database backups will be encrypted before upload."
+                )
+            except Exception as exc:
+                self._drive_task_finished(False, "Google Drive connection failed", str(exc))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def backup_to_google_drive(self):
+        """Create, verify, encrypt and upload a consistent SQLite backup."""
+        if not os.path.isfile(desktop.DB_PATH):
+            messagebox.showerror("Database not found",
+                                 "The society database does not exist yet.",
+                                 parent=self.root)
+            return
+        if not drive_backup.credentials_path().is_file():
+            messagebox.showwarning(
+                "Connect Google Drive first",
+                "Choose Connect to Google Drive and complete Google's sign-in first.",
+                parent=self.root,
+            )
+            return
+
+        def worker():
+            local_dir = drive_backup.user_data_dir() / "LocalBackups"
+            backup_path = None
+            try:
+                backup_path, report = drive_backup.create_backup(desktop.DB_PATH, local_dir)
+                uploaded = drive_backup.upload_backup(backup_path, report)
+                self._drive_task_finished(
+                    True, "Google Drive backup complete",
+                    "Encrypted backup uploaded and size-verified.\\n\\n"
+                    + uploaded["name"] + "\\n"
+                    + "Original database SHA-256: " + uploaded["sha256"]
+                )
+            except Exception as exc:
+                self._drive_task_finished(False, "Google Drive backup failed", str(exc))
+        threading.Thread(target=worker, daemon=True).start()
 
     def backup_database(self):
         if not os.path.isfile(desktop.DB_PATH):
