@@ -1,0 +1,76 @@
+"""Offline tests for Google Drive database backup safety; no real Drive calls."""
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import google_drive_backup as drive
+
+
+class GoogleDriveBackupTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.db = self.root / "dummy.db"
+        with sqlite3.connect(self.db) as conn:
+            conn.executescript("""
+                CREATE TABLE Members (MemberID INTEGER PRIMARY KEY, Name TEXT);
+                CREATE TABLE BorrowedItems (BorrowID INTEGER PRIMARY KEY, MemberID INTEGER);
+                INSERT INTO Members VALUES (1, 'TEST ONLY');
+                INSERT INTO BorrowedItems VALUES (2, 1);
+            """)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_database_report_is_read_only_and_reports_integrity(self):
+        before = drive.database_report(self.db)
+        self.assertEqual(before["integrity"], "ok")
+        self.assertEqual(before["tables"], {"BorrowedItems": 1, "Members": 1})
+        with sqlite3.connect(self.db) as conn:
+            self.assertEqual(conn.execute("SELECT Name FROM Members").fetchone()[0], "TEST ONLY")
+            self.assertFalse(conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='SchemaMigrations'"
+            ).fetchone())
+
+    def test_create_backup_preserves_schema_and_row_counts(self):
+        backup, report = drive.create_backup(self.db, self.root / "archives")
+        self.assertTrue(backup.is_file())
+        self.assertEqual(report["integrity"], "ok")
+        self.assertEqual(report["tables"], drive.database_report(self.db)["tables"])
+        self.assertEqual(report["sha256"], drive.database_report(backup)["sha256"])
+
+    def test_missing_database_fails_without_creating_a_backup(self):
+        with self.assertRaises(FileNotFoundError):
+            drive.create_backup(self.root / "missing.db", self.root / "archives")
+        self.assertFalse((self.root / "archives").exists())
+
+    def test_desktop_oauth_json_is_validated_and_copied_outside_repo(self):
+        client = self.root / "client.json"
+        client.write_text(json.dumps({"installed": {
+            "client_id": "dummy.apps.googleusercontent.com", "client_secret": "dummy",
+            "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+            "token_uri": "https://oauth2.googleapis.com/token"
+        }}), encoding="utf-8")
+        target = self.root / "profile" / "credentials.json"
+        with patch.object(drive, "credentials_path", return_value=target):
+            self.assertEqual(drive.store_oauth_client(client), target)
+        self.assertTrue(target.is_file())
+        self.assertNotEqual(target, client)
+
+    def test_web_oauth_client_json_is_rejected(self):
+        client = self.root / "web.json"
+        client.write_text(json.dumps({"web": {"client_id": "dummy"}}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Desktop app"):
+            drive.store_oauth_client(client)
+
+    def test_upload_refuses_unverified_or_changed_backup_before_network(self):
+        with self.assertRaisesRegex(ValueError, "verified"):
+            drive.upload_backup(self.db, {"integrity": "failed", "size": self.db.stat().st_size})
+
+
+if __name__ == "__main__":
+    unittest.main()
