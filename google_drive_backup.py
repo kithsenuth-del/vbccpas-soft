@@ -11,6 +11,7 @@ import json
 import os
 import sqlite3
 import tempfile
+import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,7 @@ def credentials_path() -> Path:
 def _load_google_dependencies():
     try:
         import keyring
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         from google.auth.transport.requests import Request
         from google.oauth2.credentials import Credentials
         from google_auth_oauthlib.flow import InstalledAppFlow
@@ -45,7 +47,7 @@ def _load_google_dependencies():
             "Google Drive support is not installed. Update VBCCPAS Soft to a build "
             "that includes its Google Drive components."
         ) from exc
-    return keyring, Request, Credentials, InstalledAppFlow, build, MediaFileUpload, MediaIoBaseDownload
+    return keyring, Request, Credentials, InstalledAppFlow, build, MediaFileUpload, MediaIoBaseDownload, AESGCM
 
 
 def store_oauth_client(source_json: str | os.PathLike[str]) -> Path:
@@ -170,9 +172,30 @@ def upload_backup(backup_path: str | os.PathLike[str], report: dict[str, Any] | 
         raise ValueError("Only a locally verified, unchanged backup can be uploaded.")
     service, deps = drive_service()
     MediaFileUpload = deps[5]
-    folder_id = _ensure_archive_folder(service)
-    metadata = {
-        "name": path.name,
+    AESGCM = deps[7]
+    keyring = deps[0]
+    # Encrypt every archive before it leaves this computer. The AES-256 key
+    # is kept in Windows Credential Manager via keyring, never beside the DB.
+    encryption_key_text = keyring.get_password(KEYRING_SERVICE, "backup-encryption-key")
+    if encryption_key_text:
+        encryption_key = bytes.fromhex(encryption_key_text)
+    else:
+        encryption_key = AESGCM.generate_key(bit_length=256)
+        keyring.set_password(KEYRING_SERVICE, "backup-encryption-key", encryption_key.hex())
+    nonce = secrets.token_bytes(12)
+    encrypted_path = path.with_name(path.name + ".vbccpas.enc")
+    try:
+        encrypted_bytes = b"VBCCPAS-AESGCM-1" + nonce + AESGCM(encryption_key).encrypt(
+            nonce, path.read_bytes(), b"VBCCPAS-DB-BACKUP"
+        )
+        encrypted_path.write_bytes(encrypted_bytes)
+        try:
+            os.chmod(encrypted_path, 0o600)
+        except OSError:
+            pass
+        folder_id = _ensure_archive_folder(service)
+        metadata = {
+        "name": path.name + ".vbccpas.enc",
         "parents": [folder_id],
         "description": json.dumps({
             "application": "VBCCPAS Soft", "verified_sqlite_integrity": True,
@@ -180,12 +203,15 @@ def upload_backup(backup_path: str | os.PathLike[str], report: dict[str, Any] | 
             "table_counts": report["tables"],
         }, sort_keys=True),
     }
-    media = MediaFileUpload(str(path), mimetype="application/vnd.sqlite3", resumable=True)
-    result = service.files().create(body=metadata, media_body=media, fields="id,name,size,md5Checksum").execute()
-    if int(result.get("size", -1)) != path.stat().st_size:
-        raise IOError("Google Drive upload size verification failed.")
-    return {"id": result["id"], "name": result["name"], "size": int(result["size"]),
-            "sha256": report["sha256"], "md5": result.get("md5Checksum")}
+        }
+        media = MediaFileUpload(str(encrypted_path), mimetype="application/octet-stream", resumable=True)
+        result = service.files().create(body=metadata, media_body=media, fields="id,name,size,md5Checksum").execute()
+        if int(result.get("size", -1)) != encrypted_path.stat().st_size:
+            raise IOError("Google Drive upload size verification failed.")
+        return {"id": result["id"], "name": result["name"], "size": int(result["size"]),
+                "sha256": report["sha256"], "encrypted": True, "md5": result.get("md5Checksum")}
+    finally:
+        encrypted_path.unlink(missing_ok=True)
 
 
 def disconnect_google_account() -> None:
