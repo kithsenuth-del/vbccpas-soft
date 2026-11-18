@@ -194,12 +194,14 @@ def upload_backup(backup_path: str | os.PathLike[str], report: dict[str, Any] | 
         except OSError:
             pass
         folder_id = _ensure_archive_folder(service)
-            metadata = {
+        metadata = {
             "name": path.name + ".vbccpas.enc",
             "parents": [folder_id],
             "description": json.dumps({
-            "application": "VBCCPAS Soft", "verified_sqlite_integrity": True,
-            "sha256": report["sha256"], "uploaded_at": datetime.now(timezone.utc).isoformat(),
+                "application": "VBCCPAS Soft",
+                "verified_sqlite_integrity": True,
+                "sha256": report["sha256"],
+                "uploaded_at": datetime.now(timezone.utc).isoformat(),
                 "table_counts": report["tables"],
             }, sort_keys=True),
         }
