@@ -41,7 +41,7 @@ try {
 
     if (-not $SkipPreBuildTests) {
         Write-Host "Running Python compilation checks..."
-        Invoke-Python -m py_compile main.py desktop_app.py server.py passkey_auth.py problem_checker.py updater.py updater_app.py build_info.py database_migrations.py test_integration.py verify_data_flow.py tests/test_passkey_recovery.py tests/test_updater.py tests/test_updater_package.py tests/test_updater_handoff_windows.py tests/test_problem_checker.py
+        Invoke-Python -m py_compile main.py desktop_app.py server.py passkey_auth.py problem_checker.py updater.py updater_app.py build_info.py database_migrations.py google_drive_backup.py test_integration.py verify_data_flow.py tests/test_passkey_recovery.py tests/test_updater.py tests/test_updater_package.py tests/test_updater_handoff_windows.py tests/test_problem_checker.py tests/test_google_drive_backup.py
 
         Write-Host "Running isolated integration and safety tests..."
         Invoke-Python tests/test_passkey_recovery.py
