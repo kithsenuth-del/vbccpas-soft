@@ -83,6 +83,15 @@ The web dashboard uses a device-bound passkey and an in-memory eight-hour sessio
 - Update diagnostics are stored in `%LOCALAPPDATA%\\VBCCPAS\\update.log`. Keep the matching rollback folder if support/recovery is needed.
 - New updates are published only after the integration checks, Windows build, ZIP/manifest verification, and SHA-256 sidecar verification all pass. A push to `main` publishes the latest release. A manually dispatched Windows build also publishes a release; if it is run from a non-main branch, it is not marked as the latest release.
 
+
+## Google Drive database backups (initial integration)
+
+The Maintenance & Backups screen includes **Connect to Google Drive** and **Back Up to Google Drive**. On first connection, select the downloaded Google OAuth **Desktop app** JSON file. VBCCPAS copies it to the current Windows user's `%LOCALAPPDATA%\\VBCCPAS\\GoogleDrive` folder; do not put that file in the repository. The Google sign-in uses the desktop-app OAuth flow and the restricted `drive.file` scope. The app creates a `VBCCPAS Database Archives` folder in the connected Drive.
+
+Before upload, VBCCPAS creates a consistent SQLite backup in the user's local AppData folder and runs `PRAGMA integrity_check`, compares table row counts, and calculates SHA-256. The backup is encrypted with AES-256-GCM before upload. The encryption key and OAuth refresh token are stored through the Windows Credential Manager integration (Python keyring), not in the database or repository. Drive's reported upload size is checked before success is reported.
+
+This is the first integration stage: connection and encrypted manual uploads are implemented. Scheduled backups, archive browsing, restoration, multi-account administration, and live Google Drive end-to-end testing are not yet complete. Use dummy databases for initial validation. Do not rely on this feature as the only copy of important records until restore testing is implemented and passed.
+
 ## Data storage
 
 The existing society.db remains beside the application executable. Keep the application in a folder where the signed-in Windows user has read/write permission. Back up the database regularly and store backups securely.
