@@ -2,13 +2,16 @@
 from PyInstaller.utils.hooks import collect_all
 
 webauthn_datas, webauthn_binaries, webauthn_hiddenimports = collect_all("webauthn")
+google_api_datas, google_api_binaries, google_api_hiddenimports = collect_all("googleapiclient")
+google_oauth_datas, google_oauth_binaries, google_oauth_hiddenimports = collect_all("google_auth_oauthlib")
+keyring_datas, keyring_binaries, keyring_hiddenimports = collect_all("keyring")
 
 a = Analysis(
     ["desktop_app.py"],
     pathex=["."],
-    binaries=webauthn_binaries,
-    datas=webauthn_datas + [("vendor", "vendor"), ("index.html", "."), ("assets", "assets")],
-    hiddenimports=webauthn_hiddenimports,
+    binaries=webauthn_binaries + google_api_binaries + google_oauth_binaries + keyring_binaries,
+    datas=webauthn_datas + google_api_datas + google_oauth_datas + keyring_datas + [("vendor", "vendor"), ("index.html", "."), ("assets", "assets")],
+    hiddenimports=webauthn_hiddenimports + google_api_hiddenimports + google_oauth_hiddenimports + keyring_hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
