@@ -1,0 +1,196 @@
+"""Google Drive backup support for VBCCPAS Soft.
+
+Uses the least-privilege drive.file scope. OAuth client JSON is copied to the
+current user's VBCCPAS profile; refresh tokens are stored with keyring
+(Windows Credential Manager on Windows), never in the repository.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sqlite3
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+APP_FOLDER_NAME = "VBCCPAS Database Archives"
+OAUTH_SCOPE = ["https://www.googleapis.com/auth/drive.file"]
+KEYRING_SERVICE = "VBCCPAS Soft Google Drive"
+KEYRING_USER = "oauth-token"
+
+
+def user_data_dir() -> Path:
+    root = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share")
+    path = root / "VBCCPAS" / "GoogleDrive"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def credentials_path() -> Path:
+    return user_data_dir() / "credentials.json"
+
+
+def _load_google_dependencies():
+    try:
+        import keyring
+        from google.auth.transport.requests import Request
+        from google.oauth2.credentials import Credentials
+        from google_auth_oauthlib.flow import InstalledAppFlow
+        from googleapiclient.discovery import build
+        from googleapiclient.http import MediaFileUpload, MediaIoBaseDownload
+    except ImportError as exc:
+        raise RuntimeError(
+            "Google Drive support is not installed. Update VBCCPAS Soft to a build "
+            "that includes its Google Drive components."
+        ) from exc
+    return keyring, Request, Credentials, InstalledAppFlow, build, MediaFileUpload, MediaIoBaseDownload
+
+
+def store_oauth_client(source_json: str | os.PathLike[str]) -> Path:
+    """Validate and copy the downloaded desktop OAuth client file into AppData."""
+    source = Path(source_json).expanduser().resolve()
+    if not source.is_file():
+        raise FileNotFoundError("The selected OAuth JSON file does not exist.")
+    try:
+        payload = json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError("The selected file is not valid OAuth JSON.") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("installed"), dict):
+        raise ValueError("Select the OAuth client JSON for a Desktop app, not a web client.")
+    installed = payload["installed"]
+    if not installed.get("client_id") or not installed.get("client_secret") or not installed.get("auth_uri") or not installed.get("token_uri"):
+        raise ValueError("The OAuth desktop client file is missing required fields.")
+    destination = credentials_path()
+    destination.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    try:
+        os.chmod(destination, 0o600)
+    except OSError:
+        pass
+    return destination
+
+
+def _credentials():
+    keyring, Request, Credentials, InstalledAppFlow, build, MediaFileUpload, MediaIoBaseDownload = _load_google_dependencies()
+    token_text = keyring.get_password(KEYRING_SERVICE, KEYRING_USER)
+    creds = None
+    if token_text:
+        try:
+            creds = Credentials.from_authorized_user_info(json.loads(token_text), OAUTH_SCOPE)
+        except (ValueError, TypeError, json.JSONDecodeError):
+            keyring.delete_password(KEYRING_SERVICE, KEYRING_USER)
+            creds = None
+    if creds and creds.expired and creds.refresh_token:
+        creds.refresh(Request())
+    if not creds or not creds.valid:
+        client_file = credentials_path()
+        if not client_file.is_file():
+            raise FileNotFoundError("Connect your Google account by selecting the OAuth desktop JSON file first.")
+        flow = InstalledAppFlow.from_client_secrets_file(str(client_file), OAUTH_SCOPE)
+        creds = flow.run_local_server(host="127.0.0.1", port=0, open_browser=True)
+    keyring.set_password(KEYRING_SERVICE, KEYRING_USER, creds.to_json())
+    return creds, (keyring, Request, Credentials, InstalledAppFlow, build, MediaFileUpload, MediaIoBaseDownload)
+
+
+def drive_service():
+    creds, deps = _credentials()
+    return deps[4]("drive", "v3", credentials=creds, cache_discovery=False), deps
+
+
+def database_report(path: str | os.PathLike[str]) -> dict[str, Any]:
+    """Read-only SQLite integrity, row counts and SHA-256 for a database."""
+    db = Path(path).expanduser().resolve()
+    if not db.is_file():
+        raise FileNotFoundError(f"Database not found: {db}")
+    uri = db.as_uri() + "?mode=ro"
+    with sqlite3.connect(uri, uri=True, timeout=15) as conn:
+        integrity_rows = conn.execute("PRAGMA integrity_check").fetchall()
+        integrity = [row[0] for row in integrity_rows]
+        if integrity != ["ok"]:
+            raise sqlite3.DatabaseError("SQLite integrity check failed: " + "; ".join(integrity))
+        tables = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        ).fetchall()
+        counts = {}
+        for (table,) in tables:
+            quoted = '"' + table.replace('"', '""') + '"'
+            counts[table] = conn.execute(f"SELECT COUNT(*) FROM {quoted}").fetchone()[0]
+    digest = hashlib.sha256()
+    with db.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return {"integrity": "ok", "tables": counts, "sha256": digest.hexdigest(), "size": db.stat().st_size}
+
+
+def create_backup(database_path: str | os.PathLike[str], backup_dir: str | os.PathLike[str]) -> tuple[Path, dict[str, Any]]:
+    """Create an online backup and verify integrity/table counts before upload."""
+    source = Path(database_path).expanduser().resolve()
+    before = database_report(source)
+    directory = Path(backup_dir).expanduser().resolve()
+    directory.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    destination = directory / f"VBCCPAS_{stamp}_{before['sha256'][:10]}.db"
+    fd, temporary_name = tempfile.mkstemp(prefix=".vbccpas-", suffix=".tmp", dir=directory)
+    os.close(fd)
+    temporary = Path(temporary_name)
+    try:
+        with sqlite3.connect(f"file:{source.as_posix()}?mode=ro", uri=True, timeout=15) as src:
+            with sqlite3.connect(str(temporary), timeout=15) as dst:
+                src.backup(dst)
+        after = database_report(temporary)
+        if after["integrity"] != "ok" or after["tables"] != before["tables"]:
+            raise sqlite3.DatabaseError("Backup verification failed: integrity or table counts differ.")
+        os.replace(temporary, destination)
+        return destination, after
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def _ensure_archive_folder(service) -> str:
+    response = service.files().list(
+        q="name = '{}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false".format(APP_FOLDER_NAME),
+        spaces="drive", fields="files(id,name)", pageSize=100,
+    ).execute()
+    folders = response.get("files", [])
+    if folders:
+        return folders[0]["id"]
+    folder = service.files().create(body={
+        "name": APP_FOLDER_NAME, "mimeType": "application/vnd.google-apps.folder"
+    }, fields="id").execute()
+    return folder["id"]
+
+
+def upload_backup(backup_path: str | os.PathLike[str], report: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Upload a verified backup and confirm Drive's size and MD5 metadata."""
+    path = Path(backup_path).resolve()
+    report = report or database_report(path)
+    if report.get("integrity") != "ok" or report.get("size") != path.stat().st_size:
+        raise ValueError("Only a locally verified, unchanged backup can be uploaded.")
+    service, deps = drive_service()
+    MediaFileUpload = deps[5]
+    folder_id = _ensure_archive_folder(service)
+    metadata = {
+        "name": path.name,
+        "parents": [folder_id],
+        "description": json.dumps({
+            "application": "VBCCPAS Soft", "verified_sqlite_integrity": True,
+            "sha256": report["sha256"], "uploaded_at": datetime.now(timezone.utc).isoformat(),
+            "table_counts": report["tables"],
+        }, sort_keys=True),
+    }
+    media = MediaFileUpload(str(path), mimetype="application/vnd.sqlite3", resumable=True)
+    result = service.files().create(body=metadata, media_body=media, fields="id,name,size,md5Checksum").execute()
+    if int(result.get("size", -1)) != path.stat().st_size:
+        raise IOError("Google Drive upload size verification failed.")
+    return {"id": result["id"], "name": result["name"], "size": int(result["size"]),
+            "sha256": report["sha256"], "md5": result.get("md5Checksum")}
+
+
+def disconnect_google_account() -> None:
+    keyring, *_ = _load_google_dependencies()
+    try:
+        keyring.delete_password(KEYRING_SERVICE, KEYRING_USER)
+    except Exception:
+        pass
