@@ -164,6 +164,36 @@ def _ensure_archive_folder(service) -> str:
     return folder["id"]
 
 
+def encrypt_backup_file(source: str | os.PathLike[str], destination: str | os.PathLike[str], key: bytes) -> Path:
+    """Write an authenticated AES-256-GCM encrypted archive."""
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    except ImportError as exc:
+        raise RuntimeError("Cryptographic support is not installed.") from exc
+    if len(key) != 32:
+        raise ValueError("Backup encryption key must be 256 bits.")
+    source_path = Path(source)
+    destination_path = Path(destination)
+    nonce = secrets.token_bytes(12)
+    ciphertext = AESGCM(key).encrypt(nonce, source_path.read_bytes(), b"VBCCPAS-DB-BACKUP")
+    destination_path.write_bytes(b"VBCCPAS-AESGCM-1" + nonce + ciphertext)
+    try:
+        os.chmod(destination_path, 0o600)
+    except OSError:
+        pass
+    return destination_path
+
+
+def decrypt_backup_bytes(payload: bytes, key: bytes) -> bytes:
+    """Authenticate and decrypt an archive; reject unknown or modified data."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    magic = b"VBCCPAS-AESGCM-1"
+    if not payload.startswith(magic) or len(payload) < len(magic) + 12 + 16:
+        raise ValueError("Unrecognised or incomplete VBCCPAS encrypted backup.")
+    nonce = payload[len(magic):len(magic) + 12]
+    return AESGCM(key).decrypt(nonce, payload[len(magic) + 12:], b"VBCCPAS-DB-BACKUP")
+
+
 def upload_backup(backup_path: str | os.PathLike[str], report: dict[str, Any] | None = None) -> dict[str, Any]:
     """Upload a verified backup and confirm Drive's size and MD5 metadata."""
     path = Path(backup_path).resolve()
@@ -185,14 +215,7 @@ def upload_backup(backup_path: str | os.PathLike[str], report: dict[str, Any] | 
     nonce = secrets.token_bytes(12)
     encrypted_path = path.with_name(path.name + ".vbccpas.enc")
     try:
-        encrypted_bytes = b"VBCCPAS-AESGCM-1" + nonce + AESGCM(encryption_key).encrypt(
-            nonce, path.read_bytes(), b"VBCCPAS-DB-BACKUP"
-        )
-        encrypted_path.write_bytes(encrypted_bytes)
-        try:
-            os.chmod(encrypted_path, 0o600)
-        except OSError:
-            pass
+        encrypt_backup_file(path, encrypted_path, encryption_key)
         folder_id = _ensure_archive_folder(service)
         metadata = {
             "name": path.name + ".vbccpas.enc",
