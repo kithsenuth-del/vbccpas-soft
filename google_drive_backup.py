@@ -137,7 +137,7 @@ def create_backup(database_path: str | os.PathLike[str], backup_dir: str | os.Pa
     os.close(fd)
     temporary = Path(temporary_name)
     try:
-        with sqlite3.connect(f"file:{source.as_posix()}?mode=ro", uri=True, timeout=15) as src:
+        with sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=15) as src:
             with sqlite3.connect(str(temporary), timeout=15) as dst:
                 src.backup(dst)
         after = database_report(temporary)
