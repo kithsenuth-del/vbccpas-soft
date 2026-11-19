@@ -569,8 +569,8 @@ class UnifiedApp(desktop.App):
                         self._drive_task_finished(
                             True, "Database restored",
                             "The downloaded archive passed authentication and SQLite integrity checks. "
-                            "The previous database was preserved at:\\n" + previous
-                            + "\\n\\nClose and reopen VBCCPAS Soft to reload the restored records."
+                            "The previous database was preserved at:\n" + previous
+                            + "\n\nClose and reopen VBCCPAS Soft to reload the restored records."
                         )
                     except Exception as exc:
                         self._drive_task_finished(False, "Database restoration failed", str(exc))
