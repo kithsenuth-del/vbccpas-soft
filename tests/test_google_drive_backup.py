@@ -171,6 +171,8 @@ class GoogleDriveBackupTests(unittest.TestCase):
         fake_keyring = FakeKeyring()
         fake_service = FakeService()
         deps = (fake_keyring, None, None, None, None, FakeMedia, None)
+        with patch.object(drive, "_load_google_dependencies", return_value=deps):
+            drive.export_backup_recovery_key(self.root / "recovery.key")
         with patch.object(drive, "drive_service", return_value=(fake_service, deps)):
             report = drive.database_report(self.db)
             uploaded = drive.upload_backup(self.db, report)
@@ -191,6 +193,14 @@ class GoogleDriveBackupTests(unittest.TestCase):
             drive.mark_scheduled_backup(now)
             self.assertFalse(drive.scheduled_backup_due(now))
             self.assertTrue(drive.scheduled_backup_due(now + timedelta(days=1)))
+
+
+    def test_upload_requires_recovery_key_export_before_network(self):
+        with patch.object(drive, "recovery_key_exported", return_value=False):
+            with patch.object(drive, "drive_service") as service:
+                with self.assertRaisesRegex(RuntimeError, "Export the backup recovery key"):
+                    drive.upload_backup(self.db, drive.database_report(self.db))
+                service.assert_not_called()
 
 
 if __name__ == "__main__":
