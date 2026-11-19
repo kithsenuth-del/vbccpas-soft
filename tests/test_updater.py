@@ -290,7 +290,7 @@ class UpdaterTests(unittest.TestCase):
         payload = release_payload()
         payload["assets"][0]["url"] = "https://example.com/update.zip"
         with patch.object(updater, "_request", return_value=FakeResponse(payload)):
-            with self.assertRaisesRegex(ValueError, "download address"):
+            with self.assertRaisesRegex(ValueError, "private update-asset API address"):
                 updater.check_for_update("c" * 40)
 
     def test_download_rejects_incomplete_package_before_launch(self):
