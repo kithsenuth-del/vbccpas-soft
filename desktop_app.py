@@ -369,6 +369,20 @@ class UnifiedApp(desktop.App):
                 messagebox.showerror(title, message, parent=self.root)
         self.root.after(0, show_result)
 
+
+    def _drive_restore_finished(self, success, title, message):
+        def show_result():
+            if success:
+                messagebox.showinfo(title, message, parent=self.root)
+                self.close_application()
+            else:
+                try:
+                    self.root.grab_release()
+                except Exception:
+                    pass
+                messagebox.showerror(title, message, parent=self.root)
+        self.root.after(0, show_result)
+
     def connect_google_drive(self):
         """Configure the user's desktop OAuth file, then authorise in a worker."""
         client_file = drive_backup.credentials_path()
@@ -496,20 +510,23 @@ class UnifiedApp(desktop.App):
         ):
             return
 
+        self.stop_local_server()
+        self.root.grab_set()
+
         def worker():
             try:
                 result = drive_backup.restore_backup(
                     archive, desktop.DB_PATH, recovery_key_file=recovery_file
                 )
                 previous = result.get("previous_database_backup") or "No previous database existed."
-                self._drive_task_finished(
+                self._drive_restore_finished(
                     True, "Database restored",
                     "The encrypted backup passed authentication and SQLite integrity checks. "
                     "The previous database was preserved at:\n" + previous
                     + "\n\nClose and reopen VBCCPAS Soft to reload the restored records."
                 )
             except Exception as exc:
-                self._drive_task_finished(False, "Database restoration failed", str(exc))
+                self._drive_restore_finished(False, "Database restoration failed", str(exc))
         threading.Thread(target=worker, daemon=True).start()
 
 
@@ -571,6 +588,8 @@ class UnifiedApp(desktop.App):
                     if not recovery_file:
                         return
                 dialog.destroy()
+                self.stop_local_server()
+                self.root.grab_set()
 
                 def download_and_restore():
                     try:
@@ -586,14 +605,14 @@ class UnifiedApp(desktop.App):
                             local, desktop.DB_PATH, recovery_key_file=recovery_file
                         )
                         previous = result.get("previous_database_backup") or "No previous database existed."
-                        self._drive_task_finished(
+                        self._drive_restore_finished(
                             True, "Database restored",
                             "The downloaded archive passed authentication and SQLite integrity checks. "
                             "The previous database was preserved at:\n" + previous
                             + "\n\nClose and reopen VBCCPAS Soft to reload the restored records."
                         )
                     except Exception as exc:
-                        self._drive_task_finished(False, "Database restoration failed", str(exc))
+                        self._drive_restore_finished(False, "Database restoration failed", str(exc))
                 threading.Thread(target=download_and_restore, daemon=True).start()
 
             ttk.Button(dialog, text="Restore Selected Backup",
