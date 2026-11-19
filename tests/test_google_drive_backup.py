@@ -182,9 +182,9 @@ class GoogleDriveBackupTests(unittest.TestCase):
         with patch.object(drive, "user_data_dir", return_value=profile):
             with patch.object(drive, "_load_google_dependencies", return_value=deps):
                 drive.export_backup_recovery_key(self.root / "recovery.key")
-            with patch.object(drive, "drive_service", return_value=(fake_service, deps)):
-                report = drive.database_report(self.db)
-                uploaded = drive.upload_backup(self.db, report)
+                with patch.object(drive, "drive_service", return_value=(fake_service, deps)):
+                    report = drive.database_report(self.db)
+                    uploaded = drive.upload_backup(self.db, report)
         self.assertTrue(uploaded["encrypted"])
         self.assertEqual(uploaded["id"], "backup-id")
         self.assertNotIn(b"TEST ONLY", fake_service.file_api.assert_encrypted)
