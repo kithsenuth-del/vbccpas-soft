@@ -23,10 +23,88 @@ MAX_EXTRACTED_FILE_BYTES = 250 * 1024 * 1024
 MAX_EXTRACTED_TOTAL_BYTES = 500 * 1024 * 1024
 MAX_PACKAGE_FILES = 10000
 ELEVATED_HANDOFF_EXIT_CODE = 3010
+GITHUB_TOKEN_SERVICE = "VBCCPAS Soft Private Repository Updater"
+GITHUB_TOKEN_USERNAME = "github-read-token"
 PROTECTED_PATH_PARTS = {
     "society.db", "society.db-wal", "society.db-shm", "society.db-journal",
     "backups", "exports", "logs", "user-data", "user_data", ".vbccpas-data",
 }
+
+
+
+def _credential_store():
+    try:
+        import keyring
+    except ImportError as exc:
+        raise RuntimeError(
+            "Secure Windows Credential Manager support is missing from this updater build."
+        ) from exc
+    return keyring
+
+
+def has_github_token():
+    """Return whether this Windows profile has a saved private-repository token."""
+    try:
+        return bool(_credential_store().get_password(
+            GITHUB_TOKEN_SERVICE, GITHUB_TOKEN_USERNAME
+        ))
+    except Exception:
+        return False
+
+
+def validate_github_token(token):
+    """Verify a fine-grained token can read this private repository."""
+    token = str(token or "").strip()
+    if len(token) < 20 or any(char.isspace() for char in token):
+        raise ValueError("Enter a valid GitHub fine-grained personal access token.")
+    request = urllib.request.Request(
+        "https://api.github.com/repos/" + REPOSITORY,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": "Bearer " + token,
+            "User-Agent": "VBCCPAS-Soft-Updater",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            repository = json.loads(response.read(1024 * 1024).decode("utf-8"))
+    except Exception as exc:
+        raise ValueError(
+            "GitHub rejected this token or it cannot read the private VBCCPAS repository. "
+            "Create a fine-grained token with access to kithsenuth/vbccpas-soft and "
+            "Contents: Read-only permission, then try again."
+        ) from exc
+    if repository.get("full_name", "").lower() != REPOSITORY.lower():
+        raise ValueError("The token opened a different repository, not the VBCCPAS update repository.")
+    return True
+
+
+def save_github_token(token):
+    """Validate and store the token in the current Windows user's Credential Manager."""
+    validate_github_token(token)
+    try:
+        _credential_store().set_password(
+            GITHUB_TOKEN_SERVICE, GITHUB_TOKEN_USERNAME, str(token).strip()
+        )
+    except Exception as exc:
+        raise RuntimeError(
+            "GitHub access was verified, but Windows Credential Manager could not save the token."
+        ) from exc
+    return True
+
+
+def get_github_token():
+    token = _credential_store().get_password(
+        GITHUB_TOKEN_SERVICE, GITHUB_TOKEN_USERNAME
+    )
+    if not token:
+        raise RuntimeError(
+            "This VBCCPAS installation needs private GitHub update access. "
+            "Choose Configure GitHub Access and save a fine-grained token with "
+            "Contents: Read-only permission for the VBCCPAS repository."
+        )
+    return token
 
 
 def _request(url):
@@ -36,11 +114,14 @@ def _request(url):
         "api.github.com", "github.com", "release-assets.githubusercontent.com"
     }:
         raise ValueError("The update server address is not trusted.")
-    request = urllib.request.Request(url, headers={
+    headers = {
         "Accept": "application/vnd.github+json",
         "User-Agent": "VBCCPAS-Soft-Updater",
         "X-GitHub-Api-Version": "2022-11-28",
-    })
+    }
+    if parsed.hostname in {"api.github.com", "github.com"}:
+        headers["Authorization"] = "Bearer " + get_github_token()
+    request = urllib.request.Request(url, headers=headers)
     return urllib.request.urlopen(request, timeout=30)
 
 
