@@ -374,12 +374,27 @@ def restore_backup(
             _store_backup_encryption_key(key)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         preserved = None
+        preserved_sidecars = []
+        target_sidecars = [Path(str(target) + suffix) for suffix in ("-wal", "-shm", "-journal")]
         if target.exists():
             preserved = target.with_name(target.name + ".pre-restore-" + stamp + ".bak")
-            with sqlite3.connect(target, timeout=15) as source_db:
-                with sqlite3.connect(preserved, timeout=15) as backup_db:
-                    source_db.backup(backup_db)
-        os.replace(staged, target)
+            shutil.copy2(target, preserved)
+            for sidecar in target_sidecars:
+                if sidecar.exists():
+                    saved_sidecar = Path(str(preserved) + sidecar.name[len(target.name):])
+                    shutil.copy2(sidecar, saved_sidecar)
+                    preserved_sidecars.append((sidecar, saved_sidecar))
+        try:
+            # Old SQLite WAL/journal files must not be replayed against the
+            # restored database. They are preserved alongside the rollback copy.
+            for sidecar in target_sidecars:
+                sidecar.unlink(missing_ok=True)
+            os.replace(staged, target)
+        except Exception:
+            for original, saved in preserved_sidecars:
+                if saved.exists():
+                    shutil.copy2(saved, original)
+            raise
         return {"restored": str(target), "report": staged_report,
                 "previous_database_backup": str(preserved) if preserved else None}
     except Exception:
