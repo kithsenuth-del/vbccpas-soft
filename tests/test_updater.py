@@ -386,5 +386,69 @@ class UpdaterTests(unittest.TestCase):
             shutil.rmtree(stage, ignore_errors=True)
 
 
+    def test_private_repository_request_requires_saved_token(self):
+        with patch.object(updater, "get_github_token", side_effect=RuntimeError("token required")):
+            with patch.object(updater.urllib.request, "urlopen") as open_url:
+                with self.assertRaisesRegex(RuntimeError, "token required"):
+                    updater._request("https://api.github.com/repos/" + updater.REPOSITORY)
+                open_url.assert_not_called()
+
+    def test_private_repository_request_sends_bearer_token(self):
+        class Response:
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+        with patch.object(updater, "get_github_token", return_value="github_pat_test_token"):
+            with patch.object(updater.urllib.request, "urlopen", return_value=Response()) as open_url:
+                with updater._request("https://api.github.com/repos/" + updater.REPOSITORY):
+                    pass
+        request = open_url.call_args.args[0]
+        self.assertEqual(request.get_header("Authorization"), "Bearer github_pat_test_token")
+
+    def test_github_token_is_verified_against_the_exact_private_repository(self):
+        class Response:
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def read(self, _limit=-1):
+                return json.dumps({"full_name": updater.REPOSITORY, "private": True}).encode("utf-8")
+        with patch.object(updater.urllib.request, "urlopen", return_value=Response()) as open_url:
+            self.assertTrue(updater.validate_github_token("github_pat_valid_test_token_123456"))
+        request = open_url.call_args.args[0]
+        self.assertEqual(request.get_header("Authorization"), "Bearer github_pat_valid_test_token_123456")
+        self.assertEqual(request.full_url, "https://api.github.com/repos/" + updater.REPOSITORY)
+
+    def test_github_token_rejects_access_to_the_wrong_repository(self):
+        class Response:
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def read(self, _limit=-1):
+                return json.dumps({"full_name": "someone/else", "private": True}).encode("utf-8")
+        with patch.object(updater.urllib.request, "urlopen", return_value=Response()):
+            with self.assertRaisesRegex(ValueError, "different repository"):
+                updater.validate_github_token("github_pat_valid_test_token_123456")
+
+    def test_github_token_is_saved_only_after_repository_validation(self):
+        class FakeKeyring:
+            def __init__(self):
+                self.saved = None
+            def set_password(self, service, username, token):
+                self.saved = (service, username, token)
+        backend = FakeKeyring()
+        with patch.object(updater, "validate_github_token") as validate:
+            with patch.object(updater, "_credential_store", return_value=backend):
+                self.assertTrue(updater.save_github_token("github_pat_valid_test_token_123456"))
+        validate.assert_called_once_with("github_pat_valid_test_token_123456")
+        self.assertEqual(
+            backend.saved,
+            (updater.GITHUB_TOKEN_SERVICE, updater.GITHUB_TOKEN_USERNAME,
+             "github_pat_valid_test_token_123456"),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
