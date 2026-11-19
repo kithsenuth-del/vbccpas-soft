@@ -596,6 +596,7 @@ class UnifiedApp(desktop.App):
             if not keyring.get_password(drive_backup.KEYRING_SERVICE, drive_backup.KEYRING_USER):
                 return
             if not drive_backup.scheduled_backup_due():
+                self.root.after(24 * 60 * 60 * 1000, self._maybe_run_scheduled_drive_backup)
                 return
         except Exception:
             return
@@ -610,13 +611,13 @@ class UnifiedApp(desktop.App):
                 drive_backup.mark_scheduled_backup()
                 self._drive_task_finished(
                     True, "Automatic Google Drive backup complete",
-                    "Today's encrypted database backup was uploaded and verified.\\n\\n"
+                    "Today's encrypted database backup was uploaded and verified.\n\n"
                     + uploaded["name"]
                 )
             except Exception as exc:
                 self._drive_task_finished(
                     False, "Automatic Google Drive backup failed",
-                    "The scheduled backup could not be completed. Your local database was not changed.\\n\\n"
+                    "The scheduled backup could not be completed. Your local database was not changed.\n\n"
                     + str(exc)
                 )
             finally:
