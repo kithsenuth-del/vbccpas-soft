@@ -1,4 +1,5 @@
 """Offline tests for Google Drive database backup safety; no real Drive calls."""
+import hashlib
 import json
 import os
 import sqlite3
@@ -164,7 +165,7 @@ class GoogleDriveBackupTests(unittest.TestCase):
                 self.assert_encrypted = payload
                 return FakeRequest({
                     "id": "backup-id", "name": body["name"],
-                    "size": str(len(payload)), "md5Checksum": "dummy-md5"
+                    "size": str(len(payload)), "md5Checksum": hashlib.md5(payload).hexdigest()
                 })
 
         class FakeService:
