@@ -579,6 +579,9 @@ class UnifiedApp(desktop.App):
                             raise ValueError("The selected Drive item is not a VBCCPAS encrypted archive.")
                         local = drive_backup.user_data_dir() / "LocalBackups" / archive_name
                         drive_backup.download_drive_backup(selected["id"], local)
+                        expected_size = int(selected.get("size", 0) or 0)
+                        if expected_size and local.stat().st_size != expected_size:
+                            raise IOError("Downloaded backup size does not match Google Drive metadata.")
                         result = drive_backup.restore_backup(
                             local, desktop.DB_PATH, recovery_key_file=recovery_file
                         )
