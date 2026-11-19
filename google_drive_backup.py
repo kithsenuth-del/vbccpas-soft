@@ -203,6 +203,11 @@ def upload_backup(backup_path: str | os.PathLike[str], report: dict[str, Any] | 
     report = report or database_report(path)
     if report.get("integrity") != "ok" or report.get("size") != path.stat().st_size:
         raise ValueError("Only a locally verified, unchanged backup can be uploaded.")
+    if not recovery_key_exported():
+        raise RuntimeError(
+            "Export the backup recovery key from Maintenance & Backups before uploading. "
+            "Keep that key in a separate secure location; it is required if this Windows profile is lost."
+        )
     service, deps = drive_service()
     MediaFileUpload = deps[5]
     keyring = deps[0]
@@ -277,7 +282,18 @@ def export_backup_recovery_key(destination: str | os.PathLike[str]) -> Path:
         os.chmod(target, 0o600)
     except OSError:
         pass
+    marker = user_data_dir() / "recovery-key-exported.txt"
+    marker.write_text(datetime.now(timezone.utc).isoformat(), encoding="utf-8")
+    try:
+        os.chmod(marker, 0o600)
+    except OSError:
+        pass
     return target
+
+
+def recovery_key_exported() -> bool:
+    """Whether the user has exported a separate recovery copy of the AES key."""
+    return (user_data_dir() / "recovery-key-exported.txt").is_file()
 
 
 def _read_recovery_key(path: str | os.PathLike[str]) -> bytes:
