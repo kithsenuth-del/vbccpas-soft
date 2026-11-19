@@ -133,7 +133,16 @@ def _request(url, accept="application/vnd.github+json", timeout=30):
     if parsed.hostname in {"api.github.com", "github.com"}:
         headers["Authorization"] = "Bearer " + get_github_token()
     request = urllib.request.Request(url, headers=headers)
-    return urllib.request.urlopen(request, timeout=timeout)
+    try:
+        return urllib.request.urlopen(request, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        if parsed.hostname == "api.github.com" and exc.code in {401, 403, 404}:
+            raise RuntimeError(
+                "GitHub denied access to the private VBCCPAS release. The saved token may "
+                "be expired or missing Contents: Read-only permission. Choose Configure "
+                "GitHub Access and verify a new token. No installed application files were changed."
+            ) from exc
+        raise
 
 
 def _download_verified_package(asset, attempts=3):
