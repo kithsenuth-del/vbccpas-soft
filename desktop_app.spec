@@ -5,13 +5,14 @@ webauthn_datas, webauthn_binaries, webauthn_hiddenimports = collect_all("webauth
 google_api_datas, google_api_binaries, google_api_hiddenimports = collect_all("googleapiclient")
 google_oauth_datas, google_oauth_binaries, google_oauth_hiddenimports = collect_all("google_auth_oauthlib")
 keyring_datas, keyring_binaries, keyring_hiddenimports = collect_all("keyring")
+crypto_datas, crypto_binaries, crypto_hiddenimports = collect_all("cryptography")
 
 a = Analysis(
     ["desktop_app.py"],
     pathex=["."],
-    binaries=webauthn_binaries + google_api_binaries + google_oauth_binaries + keyring_binaries,
-    datas=webauthn_datas + google_api_datas + google_oauth_datas + keyring_datas + [("vendor", "vendor"), ("index.html", "."), ("assets", "assets")],
-    hiddenimports=webauthn_hiddenimports + google_api_hiddenimports + google_oauth_hiddenimports + keyring_hiddenimports,
+    binaries=webauthn_binaries + google_api_binaries + google_oauth_binaries + keyring_binaries + crypto_binaries,
+    datas=webauthn_datas + google_api_datas + google_oauth_datas + keyring_datas + crypto_datas + [("vendor", "vendor"), ("index.html", "."), ("assets", "assets")],
+    hiddenimports=webauthn_hiddenimports + google_api_hiddenimports + google_oauth_hiddenimports + keyring_hiddenimports + crypto_hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
