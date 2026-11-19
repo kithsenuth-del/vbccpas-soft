@@ -48,6 +48,7 @@ class UnifiedApp(desktop.App):
         if not hasattr(self, "user"):
             return
         self.start_local_server(show_errors=False)
+        self.root.after(10000, self._maybe_run_scheduled_drive_backup)
         if self.passkey_setup_token:
             self.show_passkey_setup()
 
@@ -394,6 +395,7 @@ class UnifiedApp(desktop.App):
                     "VBCCPAS Soft is authorised. Its private archive folder is ready. "
                     "Database backups will be encrypted before upload."
                 )
+                self.root.after(3000, self._maybe_run_scheduled_drive_backup)
             except Exception as exc:
                 self._drive_task_finished(False, "Google Drive connection failed", str(exc))
         threading.Thread(target=worker, daemon=True).start()
@@ -419,6 +421,7 @@ class UnifiedApp(desktop.App):
             try:
                 backup_path, report = drive_backup.create_backup(desktop.DB_PATH, local_dir)
                 uploaded = drive_backup.upload_backup(backup_path, report)
+                drive_backup.mark_scheduled_backup()
                 self._drive_task_finished(
                     True, "Google Drive backup complete",
                     "Encrypted backup uploaded and size-verified.\n\n"
@@ -578,6 +581,50 @@ class UnifiedApp(desktop.App):
 
             ttk.Button(dialog, text="Restore Selected Backup",
                        command=restore_selected).pack(anchor="e", padx=16, pady=12)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+
+    def _maybe_run_scheduled_drive_backup(self):
+        """Run at most one automatic encrypted backup per calendar day while logged in."""
+        if getattr(self, "_drive_backup_running", False):
+            return
+        if not drive_backup.credentials_path().is_file() or not os.path.isfile(desktop.DB_PATH):
+            return
+        try:
+            keyring, *_ = drive_backup._load_google_dependencies()
+            if not keyring.get_password(drive_backup.KEYRING_SERVICE, drive_backup.KEYRING_USER):
+                return
+            if not drive_backup.scheduled_backup_due():
+                return
+        except Exception:
+            return
+
+        self._drive_backup_running = True
+
+        def worker():
+            try:
+                local_dir = drive_backup.user_data_dir() / "LocalBackups"
+                backup_path, report = drive_backup.create_backup(desktop.DB_PATH, local_dir)
+                uploaded = drive_backup.upload_backup(backup_path, report)
+                drive_backup.mark_scheduled_backup()
+                self._drive_task_finished(
+                    True, "Automatic Google Drive backup complete",
+                    "Today's encrypted database backup was uploaded and verified.\\n\\n"
+                    + uploaded["name"]
+                )
+            except Exception as exc:
+                self._drive_task_finished(
+                    False, "Automatic Google Drive backup failed",
+                    "The scheduled backup could not be completed. Your local database was not changed.\\n\\n"
+                    + str(exc)
+                )
+            finally:
+                self._drive_backup_running = False
+                try:
+                    self.root.after(24 * 60 * 60 * 1000, self._maybe_run_scheduled_drive_backup)
+                except Exception:
+                    pass
 
         threading.Thread(target=worker, daemon=True).start()
 
