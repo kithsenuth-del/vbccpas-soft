@@ -7,7 +7,6 @@ import sys
 import threading
 import webbrowser
 import subprocess
-import threading
 try:
     from build_info import BUILD_COMMIT
 except ImportError:
