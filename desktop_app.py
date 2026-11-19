@@ -381,6 +381,7 @@ class UnifiedApp(desktop.App):
                     self.root.grab_release()
                 except Exception:
                     pass
+                self.start_local_server(show_errors=False)
                 messagebox.showerror(title, message, parent=self.root)
         self.root.after(0, show_result)
 
@@ -416,6 +417,8 @@ class UnifiedApp(desktop.App):
 
     def backup_to_google_drive(self):
         """Create, verify, encrypt and upload a consistent SQLite backup."""
+        if getattr(self, "_drive_restore_running", False):
+            return
         if not os.path.isfile(desktop.DB_PATH):
             messagebox.showerror("Database not found",
                                  "The society database does not exist yet.",
@@ -442,9 +445,9 @@ class UnifiedApp(desktop.App):
         self._drive_backup_running = True
 
         def worker():
-            local_dir = drive_backup.user_data_dir() / "LocalBackups"
             backup_path = None
             try:
+                local_dir = drive_backup.user_data_dir() / "LocalBackups"
                 backup_path, report = drive_backup.create_backup(desktop.DB_PATH, local_dir)
                 uploaded = drive_backup.upload_backup(backup_path, report)
                 drive_backup.mark_scheduled_backup()
@@ -487,6 +490,8 @@ class UnifiedApp(desktop.App):
             messagebox.showerror("Recovery key export failed", str(exc), parent=self.root)
 
     def restore_encrypted_backup(self):
+        if getattr(self, "_drive_backup_running", False) or getattr(self, "_drive_restore_running", False):
+            return
         archive = filedialog.askopenfilename(
             parent=self.root, title="Select a VBCCPAS encrypted backup",
             filetypes=[("VBCCPAS encrypted backups", "*.vbccpas.enc"),
@@ -541,6 +546,8 @@ class UnifiedApp(desktop.App):
 
     def restore_from_google_drive(self):
         """List the user's Drive archives and restore a selected verified copy."""
+        if getattr(self, "_drive_backup_running", False) or getattr(self, "_drive_restore_running", False):
+            return
         def worker():
             try:
                 backups = drive_backup.list_drive_backups()
