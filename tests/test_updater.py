@@ -297,7 +297,7 @@ class UpdaterTests(unittest.TestCase):
         import tempfile
         package = complete_package_bytes()
         release = {"_update_asset": {
-            "url": "https://github.com/" + updater.REPOSITORY + "/releases/download/build-" + "a" * 40 + "/" + updater.UPDATE_ASSET,
+            "url": "https://api.github.com/repos/" + updater.REPOSITORY + "/releases/assets/12345",
             "size": len(package) + 1,
             "digest": __import__("hashlib").sha256(package).hexdigest(),
         }}
@@ -315,7 +315,7 @@ class UpdaterTests(unittest.TestCase):
         import tempfile
         package = complete_package_bytes()
         release = {"_update_asset": {
-            "url": "https://github.com/" + updater.REPOSITORY + "/releases/download/build-" + "a" * 40 + "/" + updater.UPDATE_ASSET,
+            "url": "https://api.github.com/repos/" + updater.REPOSITORY + "/releases/assets/12345",
             "size": len(package),
             "digest": "0" * 64,
         }}
@@ -335,16 +335,17 @@ class UpdaterTests(unittest.TestCase):
         import tempfile
         package = complete_package_bytes()
         release = {"_update_asset": {
-            "url": "https://github.com/" + updater.REPOSITORY + "/releases/download/build-" + "a" * 40 + "/" + updater.UPDATE_ASSET,
+            "url": "https://api.github.com/repos/" + updater.REPOSITORY + "/releases/assets/12345",
             "size": len(package),
             "digest": hashlib.sha256(package).hexdigest(),
         }}
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder) / "VBCCPAS-Soft.exe"
             target.write_bytes(b"old application")
-            with patch.object(updater, "_request", return_value=FakeBinaryResponse(package)), \
+            with patch.object(updater, "_request", return_value=FakeBinaryResponse(package)) as download, \
                  patch.object(updater.subprocess, "Popen") as launch:
                 updater.download_and_launch(release, target, 0)
+            download.assert_called_once_with(release["_update_asset"]["url"], accept="application/octet-stream")
             launch.assert_called_once()
             command = launch.call_args.args[0]
             script_path = Path(command[command.index("-File") + 1])
@@ -361,7 +362,7 @@ class UpdaterTests(unittest.TestCase):
         from unittest.mock import MagicMock
         package = complete_package_bytes()
         release = {"_update_asset": {
-            "url": "https://github.com/" + updater.REPOSITORY + "/releases/download/build-" + "a" * 40 + "/" + updater.UPDATE_ASSET,
+            "url": "https://api.github.com/repos/" + updater.REPOSITORY + "/releases/assets/12345",
             "size": len(package),
             "digest": hashlib.sha256(package).hexdigest(),
         }}
