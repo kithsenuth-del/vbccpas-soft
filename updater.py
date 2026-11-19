@@ -156,14 +156,15 @@ def _download_verified_package(asset, attempts=3):
             return package
         except Exception as exc:
             last_error = exc
-            retryable = (
-                isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError,
-                                 OSError, http.client.IncompleteRead))
-                or (isinstance(exc, urllib.error.HTTPError)
-                    and exc.code in {408, 429, 500, 502, 503, 504})
-                or (isinstance(exc, ValueError)
-                    and ("incomplete" in str(exc).lower() or "checksum" in str(exc).lower()))
-            )
+            if isinstance(exc, urllib.error.HTTPError):
+                retryable = exc.code in {408, 429, 500, 502, 503, 504}
+            else:
+                retryable = (
+                    isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError,
+                                     OSError, http.client.IncompleteRead))
+                    or (isinstance(exc, ValueError)
+                        and ("incomplete" in str(exc).lower() or "checksum" in str(exc).lower()))
+                )
             if not retryable or attempt + 1 >= max(1, int(attempts)):
                 raise
             _log_handoff(
