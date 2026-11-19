@@ -65,6 +65,7 @@ def store_oauth_client(source_json: str | os.PathLike[str]) -> Path:
     if not installed.get("client_id") or not installed.get("client_secret") or not installed.get("auth_uri") or not installed.get("token_uri"):
         raise ValueError("The OAuth desktop client file is missing required fields.")
     destination = credentials_path()
+    destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     try:
         os.chmod(destination, 0o600)
@@ -205,6 +206,10 @@ def upload_backup(backup_path: str | os.PathLike[str], report: dict[str, Any] | 
     keyring = deps[0]
     # Encrypt every archive before it leaves this computer. The AES-256 key
     # is kept in Windows Credential Manager via keyring, never beside the DB.
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    except ImportError as exc:
+        raise RuntimeError("Cryptographic support is not installed.") from exc
     encryption_key_text = keyring.get_password(KEYRING_SERVICE, "backup-encryption-key")
     if encryption_key_text:
         encryption_key = bytes.fromhex(encryption_key_text)
