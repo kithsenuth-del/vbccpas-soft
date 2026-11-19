@@ -212,5 +212,18 @@ class GoogleDriveBackupTests(unittest.TestCase):
                 service.assert_not_called()
 
 
+    def test_upload_does_not_rotate_missing_encryption_key(self):
+        class EmptyKeyring:
+            def get_password(self, service, username):
+                return None
+        deps = (EmptyKeyring(), None, None, None, None, None, None, None)
+        with patch.object(drive, "recovery_key_exported", return_value=True):
+            with patch.object(drive, "_load_google_dependencies", return_value=deps):
+                with patch.object(drive, "drive_service") as service:
+                    with self.assertRaisesRegex(FileNotFoundError, "No local backup encryption key"):
+                        drive.upload_backup(self.db, drive.database_report(self.db))
+                    service.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
