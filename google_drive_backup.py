@@ -245,6 +245,13 @@ def upload_backup(backup_path: str | os.PathLike[str], report: dict[str, Any] | 
         result = service.files().create(body=metadata, media_body=media, fields="id,name,size,md5Checksum").execute()
         if int(result.get("size", -1)) != encrypted_path.stat().st_size:
             raise IOError("Google Drive upload size verification failed.")
+        if result.get("md5Checksum"):
+            digest = hashlib.md5()
+            with encrypted_path.open("rb") as uploaded_file:
+                for chunk in iter(lambda: uploaded_file.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            if digest.hexdigest().lower() != result["md5Checksum"].lower():
+                raise IOError("Google Drive upload checksum verification failed.")
         return {"id": result["id"], "name": result["name"], "size": int(result["size"]),
                 "sha256": report["sha256"], "encrypted": True, "md5": result.get("md5Checksum")}
     finally:
@@ -277,7 +284,7 @@ def export_backup_recovery_key(destination: str | os.PathLike[str]) -> Path:
     key = get_backup_encryption_key(create=True)
     target = Path(destination).expanduser().resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text("VBCCPAS-RECOVERY-KEY-1\\n" + key.hex() + "\\n", encoding="utf-8")
+    target.write_text("VBCCPAS-RECOVERY-KEY-1\n" + key.hex() + "\n", encoding="utf-8")
     try:
         os.chmod(target, 0o600)
     except OSError:
@@ -379,7 +386,9 @@ def restore_backup(
         preserved = None
         if target.exists():
             preserved = target.with_name(target.name + ".pre-restore-" + stamp + ".bak")
-            shutil.copy2(target, preserved)
+            with sqlite3.connect(target, timeout=15) as source_db:
+                with sqlite3.connect(preserved, timeout=15) as backup_db:
+                    source_db.backup(backup_db)
         os.replace(staged, target)
         return {"restored": str(target), "report": staged_report,
                 "previous_database_backup": str(preserved) if preserved else None}
@@ -390,7 +399,7 @@ def restore_backup(
 
 def scheduled_backup_due(now: datetime | None = None) -> bool:
     """Return true if no successful automatic backup has been recorded today."""
-    current = now or datetime.now(timezone.utc)
+    current = now or datetime.now().astimezone()
     marker = user_data_dir() / "last-successful-backup.txt"
     try:
         saved = datetime.fromisoformat(marker.read_text(encoding="utf-8").strip())
