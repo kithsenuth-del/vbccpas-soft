@@ -296,6 +296,14 @@ def recovery_key_exported() -> bool:
     return (user_data_dir() / "recovery-key-exported.txt").is_file()
 
 
+def _store_backup_encryption_key(key: bytes) -> None:
+    """Restore the local Credential Manager copy from a verified recovery key."""
+    if len(key) != 32:
+        raise ValueError("Backup encryption key must be 256 bits.")
+    import keyring
+    keyring.set_password(KEYRING_SERVICE, "backup-encryption-key", key.hex())
+
+
 def _read_recovery_key(path: str | os.PathLike[str]) -> bytes:
     lines = Path(path).expanduser().read_text(encoding="utf-8").splitlines()
     if len(lines) != 2 or lines[0] != "VBCCPAS-RECOVERY-KEY-1":
@@ -365,6 +373,8 @@ def restore_backup(
     try:
         staged.write_bytes(plaintext)
         staged_report = database_report(staged)
+        if recovery_key_file:
+            _store_backup_encryption_key(key)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         preserved = None
         if target.exists():
