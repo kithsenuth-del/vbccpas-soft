@@ -73,14 +73,15 @@ The web dashboard uses a device-bound passkey and an in-memory eight-hour sessio
 ## Software updates
 
 - Open **Maintenance & Backups → Check for Software Updates** while connected to the internet.
-- The app checks the latest published Windows release from this official GitHub repository.
-- If an update is available, you can choose whether to install it. The package is downloaded over HTTPS and verified against GitHub's SHA-256 asset digest before installation.
+- Because the source repository is private, each Windows user must first choose **Configure GitHub Access** in the standalone updater. Create a fine-grained personal access token for the `kithsenuth-del/vbccpas-soft` repository with **Contents: Read-only** permission. The user's GitHub account must already have access to this private repository.
+- The updater verifies the token against the exact repository and stores it in that Windows user's Credential Manager. The token is not written to application logs, configuration files, or the repository. Never share or commit the token.
+- The updater checks the latest published release through GitHub's authenticated Releases API and downloads the ZIP through the authenticated release-asset API. If an update is available, you can choose whether to install it. The package is downloaded over HTTPS and verified against GitHub's SHA-256 asset digest before installation.
 - The updater replaces only application-managed files after the app closes. It does not include or overwrite `society.db`, backups, exports, logs, or protected user-data folders.
 - The package is SHA-256 verified, each installed file is hash-checked, and the previous managed files are retained in `%LOCALAPPDATA%\\VBCCPAS\\UpdateBackups`.
 - The installer writes a per-file recovery journal before replacing files. If Windows restarts or the update is interrupted, launch `VBCCPAS-Updater.exe`; it will attempt to roll back the unfinished transaction before checking for another update.
 - To reinstall the latest complete application package, open `VBCCPAS-Updater.exe` and select **Repair Installation**. This can restore a missing main EXE as long as the updater EXE and installation folder are still available.
 - If the updater will not open after an interrupted replacement, double-click `Recover-VBCCPAS.bat`. It uses the separate recovery bootstrap and then opens the updater (or the main app if the updater is unavailable).
-- Update diagnostics are stored in `%LOCALAPPDATA%\\VBCCPAS\\update.log`. Keep the matching rollback folder if support/recovery is needed.
+- Update diagnostics are stored in `%LOCALAPPDATA%\\VBCCPAS\\update.log`; updater handoff diagnostics are in `updater-launch.log` and `updater-powershell.log`. Keep the matching rollback folder if support/recovery is needed.
 - New updates are published only after the integration checks, Windows build, ZIP/manifest verification, and SHA-256 sidecar verification all pass. A push to `main` publishes the latest release. A manually dispatched Windows build also publishes a release; if it is run from a non-main branch, it is not marked as the latest release.
 
 
