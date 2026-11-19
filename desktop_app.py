@@ -407,6 +407,14 @@ class UnifiedApp(desktop.App):
                                  "The society database does not exist yet.",
                                  parent=self.root)
             return
+        if not drive_backup.recovery_key_exported():
+            messagebox.showwarning(
+                "Export the recovery key first",
+                "Before uploading, export the recovery key and keep it separately. "
+                "This is necessary to restore encrypted archives if this Windows profile is lost.",
+                parent=self.root,
+            )
+            return
         if not drive_backup.credentials_path().is_file():
             messagebox.showwarning(
                 "Connect Google Drive first",
@@ -444,6 +452,7 @@ class UnifiedApp(desktop.App):
             return
         try:
             drive_backup.export_backup_recovery_key(destination)
+            self.root.after(1000, self._maybe_run_scheduled_drive_backup)
             messagebox.showwarning(
                 "Protect your recovery key",
                 "The recovery key was saved. Keep it somewhere separate and secure, "
@@ -589,7 +598,9 @@ class UnifiedApp(desktop.App):
         """Run at most one automatic encrypted backup per calendar day while logged in."""
         if getattr(self, "_drive_backup_running", False):
             return
-        if not drive_backup.credentials_path().is_file() or not os.path.isfile(desktop.DB_PATH):
+        if (not drive_backup.credentials_path().is_file()
+                or not drive_backup.recovery_key_exported()
+                or not os.path.isfile(desktop.DB_PATH)):
             return
         try:
             keyring, *_ = drive_backup._load_google_dependencies()
