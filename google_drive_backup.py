@@ -144,7 +144,7 @@ def create_backup(database_path: str | os.PathLike[str], backup_dir: str | os.Pa
     before = database_report(source)
     directory = Path(backup_dir).expanduser().resolve()
     directory.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     destination = directory / f"VBCCPAS_{stamp}_{before['sha256'][:10]}.db"
     fd, temporary_name = tempfile.mkstemp(prefix=".vbccpas-", suffix=".tmp", dir=directory)
     os.close(fd)
@@ -382,7 +382,7 @@ def restore_backup(
         staged_report = database_report(staged)
         if recovery_key_file:
             _store_backup_encryption_key(key)
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         preserved = None
         preserved_sidecars = []
         target_sidecars = [Path(str(target) + suffix) for suffix in ("-wal", "-shm", "-journal")]
