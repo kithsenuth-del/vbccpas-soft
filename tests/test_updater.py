@@ -52,6 +52,7 @@ def release_payload(tag="build-" + "a" * 40, digest="sha256:" + "b" * 64):
 class FakeBinaryResponse:
     def __init__(self, payload):
         self.payload = payload
+        self.headers = {}
 
     def __enter__(self):
         return self
@@ -345,7 +346,7 @@ class UpdaterTests(unittest.TestCase):
             with patch.object(updater, "_request", return_value=FakeBinaryResponse(package)) as download, \
                  patch.object(updater.subprocess, "Popen") as launch:
                 updater.download_and_launch(release, target, 0)
-            download.assert_called_once_with(release["_update_asset"]["url"], accept="application/octet-stream")
+            download.assert_called_once_with(release["_update_asset"]["url"], accept="application/octet-stream", timeout=60)
             launch.assert_called_once()
             command = launch.call_args.args[0]
             script_path = Path(command[command.index("-File") + 1])
@@ -463,6 +464,24 @@ class UpdaterTests(unittest.TestCase):
             (updater.GITHUB_TOKEN_SERVICE, updater.GITHUB_TOKEN_USERNAME,
              "github_pat_valid_test_token_123456"),
         )
+
+
+    def test_download_retries_a_transient_network_failure(self):
+        import hashlib
+        import tempfile
+        from urllib.error import URLError
+        package = complete_package_bytes()
+        asset = {
+            "url": "https://api.github.com/repos/" + updater.REPOSITORY + "/releases/assets/12345",
+            "size": len(package),
+            "digest": hashlib.sha256(package).hexdigest(),
+        }
+        with patch.object(updater, "_request", side_effect=[URLError("temporary network issue"), FakeBinaryResponse(package)]) as download:
+            with patch.object(updater.time, "sleep") as sleep:
+                result = updater._download_verified_package(asset)
+        self.assertEqual(result, package)
+        self.assertEqual(download.call_count, 2)
+        sleep.assert_called_once_with(1)
 
 
 if __name__ == "__main__":
