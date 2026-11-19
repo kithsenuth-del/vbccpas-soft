@@ -7,6 +7,8 @@ current user's VBCCPAS profile; refresh tokens are stored with keyring
 from __future__ import annotations
 
 import hashlib
+import io
+import shutil
 import json
 import os
 import sqlite3
@@ -242,6 +244,122 @@ def upload_backup(backup_path: str | os.PathLike[str], report: dict[str, Any] | 
                 "sha256": report["sha256"], "encrypted": True, "md5": result.get("md5Checksum")}
     finally:
         encrypted_path.unlink(missing_ok=True)
+
+
+
+def get_backup_encryption_key(create: bool = False) -> bytes:
+    """Retrieve the local AES key, optionally creating it for first use."""
+    keyring, *_ = _load_google_dependencies()
+    stored = keyring.get_password(KEYRING_SERVICE, "backup-encryption-key")
+    if stored:
+        try:
+            key = bytes.fromhex(stored)
+        except ValueError as exc:
+            raise ValueError("The saved backup encryption key is invalid.") from exc
+        if len(key) != 32:
+            raise ValueError("The saved backup encryption key has an invalid length.")
+        return key
+    if not create:
+        raise FileNotFoundError("No local backup encryption key is available.")
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    key = AESGCM.generate_key(bit_length=256)
+    keyring.set_password(KEYRING_SERVICE, "backup-encryption-key", key.hex())
+    return key
+
+
+def export_backup_recovery_key(destination: str | os.PathLike[str]) -> Path:
+    """Export the encryption key to a user-selected offline recovery file."""
+    key = get_backup_encryption_key(create=True)
+    target = Path(destination).expanduser().resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("VBCCPAS-RECOVERY-KEY-1\\n" + key.hex() + "\\n", encoding="utf-8")
+    try:
+        os.chmod(target, 0o600)
+    except OSError:
+        pass
+    return target
+
+
+def _read_recovery_key(path: str | os.PathLike[str]) -> bytes:
+    lines = Path(path).expanduser().read_text(encoding="utf-8").splitlines()
+    if len(lines) != 2 or lines[0] != "VBCCPAS-RECOVERY-KEY-1":
+        raise ValueError("This is not a valid VBCCPAS recovery-key file.")
+    try:
+        key = bytes.fromhex(lines[1])
+    except ValueError as exc:
+        raise ValueError("The recovery-key file is invalid.") from exc
+    if len(key) != 32:
+        raise ValueError("The recovery key has an invalid length.")
+    return key
+
+
+def list_drive_backups() -> list[dict[str, Any]]:
+    """List this application's encrypted archives in its private Drive folder."""
+    service, _ = drive_service()
+    folder_id = _ensure_archive_folder(service)
+    response = service.files().list(
+        q="'{}' in parents and trashed = false".format(folder_id),
+        spaces="drive", orderBy="createdTime desc",
+        fields="files(id,name,size,createdTime,description,mimeType)",
+        pageSize=100,
+    ).execute()
+    return [item for item in response.get("files", [])
+            if item.get("name", "").endswith(".vbccpas.enc")]
+
+
+def download_drive_backup(file_id: str, destination: str | os.PathLike[str]) -> Path:
+    """Download an encrypted archive to a local file without decrypting it."""
+    service, deps = drive_service()
+    MediaIoBaseDownload = deps[6]
+    target = Path(destination).expanduser().resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    request = service.files().get_media(fileId=file_id)
+    temporary = target.with_name(target.name + ".download")
+    try:
+        with temporary.open("wb") as stream:
+            downloader = MediaIoBaseDownload(stream, request)
+            done = False
+            while not done:
+                _, done = downloader.next_chunk()
+        if temporary.stat().st_size == 0:
+            raise IOError("Google Drive returned an empty backup file.")
+        os.replace(temporary, target)
+        return target
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def restore_backup(
+    encrypted_archive: str | os.PathLike[str],
+    database_path: str | os.PathLike[str],
+    recovery_key_file: str | os.PathLike[str] | None = None,
+) -> dict[str, Any]:
+    """Validate/decrypt an archive, preserve the current DB, then replace atomically."""
+    archive = Path(encrypted_archive).expanduser().resolve()
+    target = Path(database_path).expanduser().resolve()
+    if not archive.is_file():
+        raise FileNotFoundError("The selected encrypted backup does not exist.")
+    key = _read_recovery_key(recovery_key_file) if recovery_key_file else get_backup_encryption_key()
+    plaintext = decrypt_backup_bytes(archive.read_bytes(), key)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, staged_name = tempfile.mkstemp(prefix=".vbccpas-restore-", suffix=".db", dir=target.parent)
+    os.close(fd)
+    staged = Path(staged_name)
+    try:
+        staged.write_bytes(plaintext)
+        staged_report = database_report(staged)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        preserved = None
+        if target.exists():
+            preserved = target.with_name(target.name + ".pre-restore-" + stamp + ".bak")
+            shutil.copy2(target, preserved)
+        os.replace(staged, target)
+        return {"restored": str(target), "report": staged_report,
+                "previous_database_backup": str(preserved) if preserved else None}
+    except Exception:
+        staged.unlink(missing_ok=True)
+        raise
 
 
 def disconnect_google_account() -> None:
