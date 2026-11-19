@@ -126,6 +126,9 @@ class UnifiedApp(desktop.App):
         ttk.Button(drive_actions, text="Restore Encrypted Backup",
                    command=self.restore_encrypted_backup,
                    style="Rounded.TButton").pack(side=tk.LEFT, padx=8)
+        ttk.Button(drive_actions, text="Restore from Google Drive",
+                   command=self.restore_from_google_drive,
+                   style="Rounded.TButton").pack(side=tk.LEFT, padx=8)
         self.diagnostic_output = tk.Text(
             frame, height=22, wrap=tk.WORD, bg="#171719", fg="#f3eee6",
             insertbackground="white", font=("Consolas", 9), relief="flat",
@@ -493,6 +496,89 @@ class UnifiedApp(desktop.App):
                 )
             except Exception as exc:
                 self._drive_task_finished(False, "Database restoration failed", str(exc))
+        threading.Thread(target=worker, daemon=True).start()
+
+
+    def restore_from_google_drive(self):
+        """List the user's Drive archives and restore a selected verified copy."""
+        def worker():
+            try:
+                backups = drive_backup.list_drive_backups()
+                self.root.after(0, lambda: show_backup_picker(backups))
+            except Exception as exc:
+                self._drive_task_finished(False, "Could not list Google Drive backups", str(exc))
+
+        def show_backup_picker(backups):
+            if not backups:
+                messagebox.showinfo("No backups found",
+                                    "No VBCCPAS encrypted backups were found in the Drive archive folder.",
+                                    parent=self.root)
+                return
+            dialog = tk.Toplevel(self.root)
+            dialog.title("Restore from Google Drive")
+            dialog.transient(self.root)
+            dialog.geometry("700x390")
+            ttk.Label(dialog, text="Select the backup to restore",
+                      font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=16, pady=12)
+            listing = tk.Listbox(dialog, height=12, font=("Segoe UI", 9))
+            listing.pack(fill=tk.BOTH, expand=True, padx=16, pady=8)
+            for item in backups:
+                listing.insert(tk.END, "{}    {} bytes    {}".format(
+                    item.get("name", "Unnamed backup"),
+                    item.get("size", "?"),
+                    item.get("createdTime", ""),
+                ))
+            listing.selection_set(0)
+
+            def restore_selected():
+                selection = listing.curselection()
+                if not selection:
+                    messagebox.showwarning("Select a backup", "Choose a backup first.", parent=dialog)
+                    return
+                selected = backups[selection[0]]
+                if not messagebox.askyesno(
+                    "Confirm database restoration",
+                    "Restore '{}' to this computer? The current database will first be preserved. "
+                    "Close other VBCCPAS windows before continuing.".format(selected.get("name", "backup")),
+                    parent=dialog,
+                ):
+                    return
+                recovery_file = None
+                if messagebox.askyesno(
+                    "Use recovery key file?",
+                    "Select your separately saved recovery-key file? Choose No to use the key "
+                    "stored in this Windows account.",
+                    parent=dialog,
+                ):
+                    recovery_file = filedialog.askopenfilename(
+                        parent=dialog, title="Select VBCCPAS recovery key",
+                        filetypes=[("VBCCPAS recovery key", "*.txt"), ("All files", "*.*")],
+                    )
+                    if not recovery_file:
+                        return
+                dialog.destroy()
+
+                def download_and_restore():
+                    try:
+                        local = drive_backup.user_data_dir() / "LocalBackups" / selected["name"]
+                        drive_backup.download_drive_backup(selected["id"], local)
+                        result = drive_backup.restore_backup(
+                            local, desktop.DB_PATH, recovery_key_file=recovery_file
+                        )
+                        previous = result.get("previous_database_backup") or "No previous database existed."
+                        self._drive_task_finished(
+                            True, "Database restored",
+                            "The downloaded archive passed authentication and SQLite integrity checks. "
+                            "The previous database was preserved at:\\n" + previous
+                            + "\\n\\nClose and reopen VBCCPAS Soft to reload the restored records."
+                        )
+                    except Exception as exc:
+                        self._drive_task_finished(False, "Database restoration failed", str(exc))
+                threading.Thread(target=download_and_restore, daemon=True).start()
+
+            ttk.Button(dialog, text="Restore Selected Backup",
+                       command=restore_selected).pack(anchor="e", padx=16, pady=12)
+
         threading.Thread(target=worker, daemon=True).start()
 
     def backup_database(self):
