@@ -102,7 +102,9 @@ def _credentials():
         client_file = credentials_path()
         if not client_file.is_file():
             raise FileNotFoundError("Connect your Google account by selecting the OAuth desktop JSON file first.")
-        flow = InstalledAppFlow.from_client_secrets_file(str(client_file), OAUTH_SCOPE)
+        flow = InstalledAppFlow.from_client_secrets_file(
+            str(client_file), OAUTH_SCOPE, autogenerate_code_verifier=True
+        )
         creds = flow.run_local_server(host="127.0.0.1", port=0, open_browser=True)
     keyring.set_password(KEYRING_SERVICE, KEYRING_USER, creds.to_json())
     return creds, (keyring, Request, Credentials, InstalledAppFlow, build, MediaFileUpload, MediaIoBaseDownload)
