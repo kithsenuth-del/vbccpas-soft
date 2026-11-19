@@ -120,6 +120,12 @@ class UnifiedApp(desktop.App):
         ttk.Button(drive_actions, text="Back Up to Google Drive",
                    command=self.backup_to_google_drive,
                    style="Rounded.TButton").pack(side=tk.LEFT, padx=8)
+        ttk.Button(drive_actions, text="Export Recovery Key",
+                   command=self.export_drive_recovery_key,
+                   style="Rounded.TButton").pack(side=tk.LEFT, padx=8)
+        ttk.Button(drive_actions, text="Restore Encrypted Backup",
+                   command=self.restore_encrypted_backup,
+                   style="Rounded.TButton").pack(side=tk.LEFT, padx=8)
         self.diagnostic_output = tk.Text(
             frame, height=22, wrap=tk.WORD, bg="#171719", fg="#f3eee6",
             insertbackground="white", font=("Consolas", 9), relief="flat",
@@ -418,6 +424,75 @@ class UnifiedApp(desktop.App):
                 )
             except Exception as exc:
                 self._drive_task_finished(False, "Google Drive backup failed", str(exc))
+        threading.Thread(target=worker, daemon=True).start()
+
+
+    def export_drive_recovery_key(self):
+        destination = filedialog.asksaveasfilename(
+            parent=self.root, title="Save VBCCPAS backup recovery key",
+            initialfile="VBCCPAS-Backup-Recovery-Key.txt",
+            defaultextension=".txt",
+            filetypes=[("Text files", "*.txt"), ("All files", "*.*")],
+        )
+        if not destination:
+            return
+        try:
+            drive_backup.export_backup_recovery_key(destination)
+            messagebox.showwarning(
+                "Protect your recovery key",
+                "The recovery key was saved. Keep it somewhere separate and secure, "
+                "such as an encrypted removable drive or secure password vault. "
+                "Anyone with this key and an archive can read the database. "
+                "Do not email it or upload it beside the encrypted backups.",
+                parent=self.root,
+            )
+        except Exception as exc:
+            messagebox.showerror("Recovery key export failed", str(exc), parent=self.root)
+
+    def restore_encrypted_backup(self):
+        archive = filedialog.askopenfilename(
+            parent=self.root, title="Select a VBCCPAS encrypted backup",
+            filetypes=[("VBCCPAS encrypted backups", "*.vbccpas.enc"),
+                       ("All files", "*.*")],
+        )
+        if not archive:
+            return
+        recovery_file = None
+        if messagebox.askyesno(
+            "Use recovery key file?",
+            "Do you want to select your separately saved recovery-key file? "
+            "Choose No to use the key stored in this Windows account.",
+            parent=self.root,
+        ):
+            recovery_file = filedialog.askopenfilename(
+                parent=self.root, title="Select VBCCPAS recovery key",
+                filetypes=[("VBCCPAS recovery key", "*.txt"), ("All files", "*.*")],
+            )
+            if not recovery_file:
+                return
+        if not messagebox.askyesno(
+            "Confirm database restoration",
+            "The current database will be replaced by the selected backup. "
+            "A separate copy of the current database will be preserved first. "
+            "Close other VBCCPAS windows before continuing. Proceed?",
+            parent=self.root,
+        ):
+            return
+
+        def worker():
+            try:
+                result = drive_backup.restore_backup(
+                    archive, desktop.DB_PATH, recovery_key_file=recovery_file
+                )
+                previous = result.get("previous_database_backup") or "No previous database existed."
+                self._drive_task_finished(
+                    True, "Database restored",
+                    "The encrypted backup passed authentication and SQLite integrity checks. "
+                    "The previous database was preserved at:\\n" + previous
+                    + "\\n\\nClose and reopen VBCCPAS Soft to reload the restored records."
+                )
+            except Exception as exc:
+                self._drive_task_finished(False, "Database restoration failed", str(exc))
         threading.Thread(target=worker, daemon=True).start()
 
     def backup_database(self):
