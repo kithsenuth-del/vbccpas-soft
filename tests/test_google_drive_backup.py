@@ -83,5 +83,51 @@ class GoogleDriveBackupTests(unittest.TestCase):
             drive.upload_backup(self.db, {"integrity": "failed", "size": self.db.stat().st_size})
 
 
+    def test_recovery_key_export_and_restore_preserve_previous_database(self):
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        class FakeKeyring:
+            values = {}
+            def get_password(self, service, username):
+                return self.values.get((service, username))
+            def set_password(self, service, username, value):
+                self.values[(service, username)] = value
+
+        fake = FakeKeyring()
+        dependencies = (fake, None, None, None, None, None, None, AESGCM)
+        with patch.object(drive, "_load_google_dependencies", return_value=dependencies):
+            key_file = drive.export_backup_recovery_key(self.root / "recovery.key")
+            key = drive.get_backup_encryption_key()
+        archive = drive.encrypt_backup_file(self.db, self.root / "archive.enc", key)
+        target = self.root / "live.db"
+        with sqlite3.connect(target) as conn:
+            conn.execute("CREATE TABLE ExistingData (Value TEXT)")
+            conn.execute("INSERT INTO ExistingData VALUES ('KEEP AS ROLLBACK')")
+        result = drive.restore_backup(archive, target, key_file)
+        self.assertEqual(result["report"]["integrity"], "ok")
+        self.assertTrue(Path(result["previous_database_backup"]).is_file())
+        with sqlite3.connect(target) as conn:
+            self.assertEqual(conn.execute("SELECT Name FROM Members").fetchone()[0], "TEST ONLY")
+        with sqlite3.connect(result["previous_database_backup"]) as conn:
+            self.assertEqual(conn.execute("SELECT Value FROM ExistingData").fetchone()[0],
+                             "KEEP AS ROLLBACK")
+
+    def test_tampered_restore_does_not_replace_live_database(self):
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        key = AESGCM.generate_key(bit_length=256)
+        archive = drive.encrypt_backup_file(self.db, self.root / "archive.enc", key)
+        damaged = archive.read_bytes()[:-1] + bytes([archive.read_bytes()[-1] ^ 1])
+        archive.write_bytes(damaged)
+        target = self.root / "live.db"
+        with sqlite3.connect(target) as conn:
+            conn.execute("CREATE TABLE ExistingData (Value TEXT)")
+            conn.execute("INSERT INTO ExistingData VALUES ('UNCHANGED')")
+        with self.assertRaises(Exception):
+            drive.restore_backup(archive, target, recovery_key_file=self.root / "missing.key")
+        with sqlite3.connect(target) as conn:
+            self.assertEqual(conn.execute("SELECT Value FROM ExistingData").fetchone()[0],
+                             "UNCHANGED")
+
+
 if __name__ == "__main__":
     unittest.main()
