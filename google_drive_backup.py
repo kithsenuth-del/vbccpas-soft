@@ -362,6 +362,29 @@ def restore_backup(
         raise
 
 
+def scheduled_backup_due(now: datetime | None = None) -> bool:
+    """Return true if no successful automatic backup has been recorded today."""
+    current = now or datetime.now(timezone.utc)
+    marker = user_data_dir() / "last-successful-backup.txt"
+    try:
+        saved = datetime.fromisoformat(marker.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return True
+    return saved.date() < current.date()
+
+
+def mark_scheduled_backup(now: datetime | None = None) -> Path:
+    """Record a successful automatic or manual cloud backup date."""
+    current = now or datetime.now(timezone.utc)
+    marker = user_data_dir() / "last-successful-backup.txt"
+    marker.write_text(current.isoformat(), encoding="utf-8")
+    try:
+        os.chmod(marker, 0o600)
+    except OSError:
+        pass
+    return marker
+
+
 def disconnect_google_account() -> None:
     keyring, *_ = _load_google_dependencies()
     try:
