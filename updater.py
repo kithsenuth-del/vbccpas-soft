@@ -84,9 +84,15 @@ def validate_github_token(token):
         raise ValueError("The token reached GitHub, but no valid published VBCCPAS build release was found.")
     assets = release.get("assets", [])
     package = next((item for item in assets if item.get("name") == UPDATE_ASSET), None)
-    if not package or not str(package.get("url", "")).startswith(
-        "https://api.github.com/repos/" + REPOSITORY + "/releases/assets/"
-    ):
+    package_url = urllib.parse.urlparse(str(package.get("url", ""))) if package else None
+    asset_prefix = "/repos/" + REPOSITORY + "/releases/assets/"
+    asset_id = (
+        package_url.path[len(asset_prefix):]
+        if package_url and package_url.path.startswith(asset_prefix) else ""
+    )
+    if (not package or not package_url or package_url.scheme != "https"
+            or package_url.hostname != "api.github.com" or not asset_id.isdigit()
+            or package_url.query or package_url.fragment):
         raise ValueError("The token can read release metadata, but the complete Windows update package is unavailable.")
     return True
 
