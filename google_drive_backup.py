@@ -208,21 +208,11 @@ def upload_backup(backup_path: str | os.PathLike[str], report: dict[str, Any] | 
             "Export the backup recovery key from Maintenance & Backups before uploading. "
             "Keep that key in a separate secure location; it is required if this Windows profile is lost."
         )
+    # Never silently rotate a missing key: that would make older archives
+    # unrecoverable with the user's existing recovery-key file.
+    encryption_key = get_backup_encryption_key()
     service, deps = drive_service()
     MediaFileUpload = deps[5]
-    keyring = deps[0]
-    # Encrypt every archive before it leaves this computer. The AES-256 key
-    # is kept in Windows Credential Manager via keyring, never beside the DB.
-    try:
-        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    except ImportError as exc:
-        raise RuntimeError("Cryptographic support is not installed.") from exc
-    encryption_key_text = keyring.get_password(KEYRING_SERVICE, "backup-encryption-key")
-    if encryption_key_text:
-        encryption_key = bytes.fromhex(encryption_key_text)
-    else:
-        encryption_key = AESGCM.generate_key(bit_length=256)
-        keyring.set_password(KEYRING_SERVICE, "backup-encryption-key", encryption_key.hex())
     current_report = database_report(path)
     if current_report["sha256"] != report["sha256"] or current_report["tables"] != report["tables"]:
         raise ValueError("The backup changed after verification; create a fresh backup before uploading.")
