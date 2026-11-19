@@ -72,7 +72,7 @@ def validate_github_token(token):
     except Exception as exc:
         raise ValueError(
             "GitHub rejected this token or it cannot read the private VBCCPAS repository. "
-            "Create a fine-grained token with access to kithsenuth/vbccpas-soft and "
+            "Create a fine-grained token with access to kithsenuth-del/vbccpas-soft and "
             "Contents: Read-only permission, then try again."
         ) from exc
     if repository.get("full_name", "").lower() != REPOSITORY.lower():
@@ -107,7 +107,7 @@ def get_github_token():
     return token
 
 
-def _request(url):
+def _request(url, accept="application/vnd.github+json"):
     """Open only HTTPS requests to GitHub's API or release download host."""
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme != "https" or parsed.hostname not in {
@@ -115,7 +115,7 @@ def _request(url):
     }:
         raise ValueError("The update server address is not trusted.")
     headers = {
-        "Accept": "application/vnd.github+json",
+        "Accept": accept,
         "User-Agent": "VBCCPAS-Soft-Updater",
         "X-GitHub-Api-Version": "2022-11-28",
     }
@@ -149,11 +149,13 @@ def check_for_update(current_commit, force=False):
         r"sha256:[0-9a-fA-F]{64}", digest
     ):
         raise ValueError("GitHub has not published a valid SHA-256 checksum for this update yet.")
-    download_url = asset.get("browser_download_url", "")
+    download_url = asset.get("url", "")
     parsed_url = urllib.parse.urlparse(download_url)
-    if (parsed_url.scheme != "https" or parsed_url.hostname != "github.com"
-            or not parsed_url.path.startswith(f"/{REPOSITORY}/releases/download/")):
-        raise ValueError("GitHub returned an unexpected update download address.")
+    expected_asset_prefix = f"/repos/{REPOSITORY}/releases/assets/"
+    asset_id = parsed_url.path[len(expected_asset_prefix):] if parsed_url.path.startswith(expected_asset_prefix) else ""
+    if (parsed_url.scheme != "https" or parsed_url.hostname != "api.github.com"
+            or not asset_id.isdigit() or parsed_url.query or parsed_url.fragment):
+        raise ValueError("GitHub returned an unexpected private update-asset API address.")
     size = int(asset.get("size", 0))
     if size <= 0 or size > MAX_DOWNLOAD_BYTES:
         raise ValueError("The published update package size is invalid.")
@@ -401,7 +403,7 @@ def download_and_launch(release, target_exe, process_id, updater_process_id=0, r
         raise ValueError("The update package size is invalid or exceeds the safety limit.")
 
     _log_handoff("Downloading release package; target=" + str(target_exe))
-    with _request(asset["url"]) as response:
+    with _request(asset["url"], accept="application/octet-stream") as response:
         package = response.read(MAX_DOWNLOAD_BYTES + 1)
     if len(package) > MAX_DOWNLOAD_BYTES:
         raise ValueError("The downloaded update is larger than the allowed size.")
