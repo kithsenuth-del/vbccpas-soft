@@ -87,7 +87,17 @@ def _credentials():
             keyring.delete_password(KEYRING_SERVICE, KEYRING_USER)
             creds = None
     if creds and creds.expired and creds.refresh_token:
-        creds.refresh(Request())
+        try:
+            creds.refresh(Request())
+        except Exception as exc:
+            from google.auth.exceptions import RefreshError
+            if not isinstance(exc, RefreshError):
+                raise
+            try:
+                keyring.delete_password(KEYRING_SERVICE, KEYRING_USER)
+            except Exception:
+                pass
+            creds = None
     if not creds or not creds.valid:
         client_file = credentials_path()
         if not client_file.is_file():
