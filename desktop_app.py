@@ -418,8 +418,8 @@ class UnifiedApp(desktop.App):
                 uploaded = drive_backup.upload_backup(backup_path, report)
                 self._drive_task_finished(
                     True, "Google Drive backup complete",
-                    "Encrypted backup uploaded and size-verified.\\n\\n"
-                    + uploaded["name"] + "\\n"
+                    "Encrypted backup uploaded and size-verified.\n\n"
+                    + uploaded["name"] + "\n"
                     + "Original database SHA-256: " + uploaded["sha256"]
                 )
             except Exception as exc:
@@ -488,8 +488,8 @@ class UnifiedApp(desktop.App):
                 self._drive_task_finished(
                     True, "Database restored",
                     "The encrypted backup passed authentication and SQLite integrity checks. "
-                    "The previous database was preserved at:\\n" + previous
-                    + "\\n\\nClose and reopen VBCCPAS Soft to reload the restored records."
+                    "The previous database was preserved at:\n" + previous
+                    + "\n\nClose and reopen VBCCPAS Soft to reload the restored records."
                 )
             except Exception as exc:
                 self._drive_task_finished(False, "Database restoration failed", str(exc))
