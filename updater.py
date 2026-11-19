@@ -53,12 +53,12 @@ def has_github_token():
 
 
 def validate_github_token(token):
-    """Verify a fine-grained token can read this private repository."""
+    """Verify the token can read the actual private release and its package metadata."""
     token = str(token or "").strip()
     if len(token) < 20 or any(char.isspace() for char in token):
         raise ValueError("Enter a valid GitHub fine-grained personal access token.")
     request = urllib.request.Request(
-        "https://api.github.com/repos/" + REPOSITORY,
+        RELEASE_API,
         headers={
             "Accept": "application/vnd.github+json",
             "Authorization": "Bearer " + token,
@@ -68,15 +68,23 @@ def validate_github_token(token):
     )
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
-            repository = json.loads(response.read(1024 * 1024).decode("utf-8"))
+            release = json.loads(response.read(2 * 1024 * 1024).decode("utf-8"))
     except Exception as exc:
         raise ValueError(
-            "GitHub rejected this token or it cannot read the private VBCCPAS repository. "
-            "Create a fine-grained token with access to kithsenuth-del/vbccpas-soft and "
-            "Contents: Read-only permission, then try again."
+            "GitHub could not read the latest release in the private VBCCPAS repository. "
+            "The token must belong to an account with repository access and have "
+            "Contents: Read-only permission for kithsenuth-del/vbccpas-soft."
         ) from exc
-    if repository.get("full_name", "").lower() != REPOSITORY.lower():
-        raise ValueError("The token opened a different repository, not the VBCCPAS update repository.")
+    tag = str(release.get("tag_name", ""))
+    if (release.get("draft") or release.get("prerelease")
+            or not re.fullmatch(r"build-[0-9a-fA-F]{40}", tag)):
+        raise ValueError("The token reached GitHub, but no valid published VBCCPAS build release was found.")
+    assets = release.get("assets", [])
+    package = next((item for item in assets if item.get("name") == UPDATE_ASSET), None)
+    if not package or not str(package.get("url", "")).startswith(
+        "https://api.github.com/repos/" + REPOSITORY + "/releases/assets/"
+    ):
+        raise ValueError("The token can read release metadata, but the complete Windows update package is unavailable.")
     return True
 
 
