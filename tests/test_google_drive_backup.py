@@ -181,5 +181,17 @@ class GoogleDriveBackupTests(unittest.TestCase):
                       fake_keyring.values)
 
 
+    def test_scheduled_backup_marker_tracks_successful_day(self):
+        from datetime import datetime, timezone, timedelta
+        marker_dir = self.root / "profile"
+        marker_dir.mkdir()
+        with patch.object(drive, "user_data_dir", return_value=marker_dir):
+            now = datetime(2026, 11, 19, 12, 0, tzinfo=timezone.utc)
+            self.assertTrue(drive.scheduled_backup_due(now))
+            drive.mark_scheduled_backup(now)
+            self.assertFalse(drive.scheduled_backup_due(now))
+            self.assertTrue(drive.scheduled_backup_due(now + timedelta(days=1)))
+
+
 if __name__ == "__main__":
     unittest.main()
