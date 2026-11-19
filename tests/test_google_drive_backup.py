@@ -95,9 +95,12 @@ class GoogleDriveBackupTests(unittest.TestCase):
 
         fake = FakeKeyring()
         dependencies = (fake, None, None, None, None, None, None, AESGCM)
-        with patch.object(drive, "_load_google_dependencies", return_value=dependencies):
-            key_file = drive.export_backup_recovery_key(self.root / "recovery.key")
-            key = drive.get_backup_encryption_key()
+        profile = self.root / "profile"
+        profile.mkdir()
+        with patch.object(drive, "user_data_dir", return_value=profile):
+            with patch.object(drive, "_load_google_dependencies", return_value=dependencies):
+                key_file = drive.export_backup_recovery_key(self.root / "recovery.key")
+                key = drive.get_backup_encryption_key()
         archive = drive.encrypt_backup_file(self.db, self.root / "archive.enc", key)
         target = self.root / "live.db"
         with sqlite3.connect(target) as conn:
