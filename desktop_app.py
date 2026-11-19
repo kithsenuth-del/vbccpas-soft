@@ -366,6 +366,7 @@ class UnifiedApp(desktop.App):
             if success:
                 messagebox.showinfo(title, message, parent=self.root)
             else:
+                self.start_local_server(show_errors=False)
                 messagebox.showerror(title, message, parent=self.root)
         self.root.after(0, show_result)
 
@@ -428,6 +429,8 @@ class UnifiedApp(desktop.App):
                 parent=self.root,
             )
             return
+        if getattr(self, "_drive_backup_running", False):
+            return
         if not drive_backup.credentials_path().is_file():
             messagebox.showwarning(
                 "Connect Google Drive first",
@@ -435,6 +438,8 @@ class UnifiedApp(desktop.App):
                 parent=self.root,
             )
             return
+
+        self._drive_backup_running = True
 
         def worker():
             local_dir = drive_backup.user_data_dir() / "LocalBackups"
@@ -454,6 +459,7 @@ class UnifiedApp(desktop.App):
             finally:
                 if backup_path:
                     Path(backup_path).unlink(missing_ok=True)
+                self._drive_backup_running = False
         threading.Thread(target=worker, daemon=True).start()
 
 
@@ -512,6 +518,7 @@ class UnifiedApp(desktop.App):
 
         self.stop_local_server()
         self.root.grab_set()
+        self._drive_restore_running = True
 
         def worker():
             try:
@@ -527,6 +534,8 @@ class UnifiedApp(desktop.App):
                 )
             except Exception as exc:
                 self._drive_restore_finished(False, "Database restoration failed", str(exc))
+            finally:
+                self._drive_restore_running = False
         threading.Thread(target=worker, daemon=True).start()
 
 
@@ -590,6 +599,7 @@ class UnifiedApp(desktop.App):
                 dialog.destroy()
                 self.stop_local_server()
                 self.root.grab_set()
+                self._drive_restore_running = True
 
                 def download_and_restore():
                     try:
@@ -613,6 +623,8 @@ class UnifiedApp(desktop.App):
                         )
                     except Exception as exc:
                         self._drive_restore_finished(False, "Database restoration failed", str(exc))
+                    finally:
+                        self._drive_restore_running = False
                 threading.Thread(target=download_and_restore, daemon=True).start()
 
             ttk.Button(dialog, text="Restore Selected Backup",
@@ -705,6 +717,13 @@ class UnifiedApp(desktop.App):
             return False
 
     def close_application(self):
+        if getattr(self, "_drive_backup_running", False) or getattr(self, "_drive_restore_running", False):
+            messagebox.showwarning(
+                "Database operation in progress",
+                "Please wait until the Google Drive backup or database restoration finishes before closing VBCCPAS Soft.",
+                parent=self.root,
+            )
+            return
         self.stop_local_server()
         self.root.destroy()
 
