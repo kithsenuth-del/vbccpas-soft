@@ -131,5 +131,55 @@ class GoogleDriveBackupTests(unittest.TestCase):
                              "UNCHANGED")
 
 
+    def test_upload_encrypts_verified_backup_before_drive_transfer(self):
+        class FakeKeyring:
+            values = {}
+            def get_password(self, service, username):
+                return self.values.get((service, username))
+            def set_password(self, service, username, value):
+                self.values[(service, username)] = value
+
+        class FakeMedia:
+            def __init__(self, filename, **kwargs):
+                self.filename = filename
+
+        class FakeRequest:
+            def __init__(self, result):
+                self.result = result
+            def execute(self):
+                return self.result
+
+        class FakeFiles:
+            def list(self, **kwargs):
+                return FakeRequest({"files": []})
+            def create(self, body, media_body=None, fields=None):
+                if body.get("mimeType") == "application/vnd.google-apps.folder":
+                    return FakeRequest({"id": "folder-id"})
+                payload = Path(media_body.filename).read_bytes()
+                self.assert_encrypted = payload
+                return FakeRequest({
+                    "id": "backup-id", "name": body["name"],
+                    "size": str(len(payload)), "md5Checksum": "dummy-md5"
+                })
+
+        class FakeService:
+            def __init__(self):
+                self.file_api = FakeFiles()
+            def files(self):
+                return self.file_api
+
+        fake_keyring = FakeKeyring()
+        fake_service = FakeService()
+        deps = (fake_keyring, None, None, None, None, FakeMedia, None)
+        with patch.object(drive, "drive_service", return_value=(fake_service, deps)):
+            report = drive.database_report(self.db)
+            uploaded = drive.upload_backup(self.db, report)
+        self.assertTrue(uploaded["encrypted"])
+        self.assertEqual(uploaded["id"], "backup-id")
+        self.assertNotIn(b"TEST ONLY", fake_service.file_api.assert_encrypted)
+        self.assertIn((drive.KEYRING_SERVICE, "backup-encryption-key"),
+                      fake_keyring.values)
+
+
 if __name__ == "__main__":
     unittest.main()
