@@ -353,5 +353,38 @@ class UpdaterTests(unittest.TestCase):
             shutil.rmtree(script_path.parent.parent, ignore_errors=True)
 
 
+    def test_elevated_handoff_exit_keeps_staged_package_available(self):
+        import hashlib
+        import shutil
+        import tempfile
+        from unittest.mock import MagicMock
+        package = complete_package_bytes()
+        release = {"_update_asset": {
+            "url": "https://github.com/" + updater.REPOSITORY + "/releases/download/build-" + "a" * 40 + "/" + updater.UPDATE_ASSET,
+            "size": len(package),
+            "digest": hashlib.sha256(package).hexdigest(),
+        }}
+        with tempfile.TemporaryDirectory() as folder:
+            local_app_data = Path(folder) / "local"
+            local_app_data.mkdir()
+            target = Path(folder) / "VBCCPAS-Soft.exe"
+            target.write_bytes(b"old application")
+            child = MagicMock()
+            child.pid = 4567
+            child.wait.return_value = updater.ELEVATED_HANDOFF_EXIT_CODE
+            with patch.dict(updater.os.environ, {"LOCALAPPDATA": str(local_app_data)}), \
+                 patch.object(updater, "_request", return_value=FakeBinaryResponse(package)), \
+                 patch.object(updater.subprocess, "Popen", return_value=child) as launch:
+                updater.download_and_launch(release, target, 0, updater_process_id=1234)
+                command = launch.call_args.args[0]
+                payload = Path(command[command.index("-PackageDirectory") + 1])
+                stage = payload.parent
+                self.assertTrue(payload.is_dir())
+                self.assertTrue((payload / "VBCCPAS-Soft.exe").is_file())
+                log = (local_app_data / "VBCCPAS" / "updater-launch.log").read_text(encoding="utf-8")
+                self.assertIn("preserving staged package for the elevated process", log)
+            shutil.rmtree(stage, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()
