@@ -400,7 +400,7 @@ def scheduled_backup_due(now: datetime | None = None) -> bool:
 
 def mark_scheduled_backup(now: datetime | None = None) -> Path:
     """Record a successful automatic or manual cloud backup date."""
-    current = now or datetime.now(timezone.utc)
+    current = now or datetime.now().astimezone()
     marker = user_data_dir() / "last-successful-backup.txt"
     marker.write_text(current.isoformat(), encoding="utf-8")
     try:
