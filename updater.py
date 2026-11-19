@@ -1,5 +1,6 @@
 """Secure GitHub Releases downloader and full-package Windows installer launcher."""
 import hashlib
+import http.client
 import base64
 import io
 import json
@@ -8,6 +9,7 @@ import re
 import stat
 import subprocess
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 import uuid
@@ -115,7 +117,7 @@ def get_github_token():
     return token
 
 
-def _request(url, accept="application/vnd.github+json"):
+def _request(url, accept="application/vnd.github+json", timeout=30):
     """Open only HTTPS requests to GitHub's API or release download host."""
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme != "https" or parsed.hostname not in {
@@ -130,7 +132,46 @@ def _request(url, accept="application/vnd.github+json"):
     if parsed.hostname in {"api.github.com", "github.com"}:
         headers["Authorization"] = "Bearer " + get_github_token()
     request = urllib.request.Request(url, headers=headers)
-    return urllib.request.urlopen(request, timeout=30)
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
+def _download_verified_package(asset, attempts=3):
+    """Retry transient network failures while enforcing the published size and digest."""
+    last_error = None
+    for attempt in range(max(1, int(attempts))):
+        try:
+            with _request(
+                asset["url"], accept="application/octet-stream", timeout=60
+            ) as response:
+                content_length = response.headers.get("Content-Length")
+                if content_length and int(content_length) > MAX_DOWNLOAD_BYTES:
+                    raise ValueError("The downloaded update is larger than the allowed size.")
+                package = response.read(MAX_DOWNLOAD_BYTES + 1)
+            if len(package) > MAX_DOWNLOAD_BYTES:
+                raise ValueError("The downloaded update is larger than the allowed size.")
+            if len(package) != asset["size"]:
+                raise ValueError("The downloaded update is incomplete. Your current version was not changed.")
+            if hashlib.sha256(package).hexdigest() != asset["digest"]:
+                raise ValueError("The update checksum does not match GitHub's release checksum.")
+            return package
+        except Exception as exc:
+            last_error = exc
+            retryable = (
+                isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError,
+                                 OSError, http.client.IncompleteRead))
+                or (isinstance(exc, urllib.error.HTTPError)
+                    and exc.code in {408, 429, 500, 502, 503, 504})
+                or (isinstance(exc, ValueError)
+                    and ("incomplete" in str(exc).lower() or "checksum" in str(exc).lower()))
+            )
+            if not retryable or attempt + 1 >= max(1, int(attempts)):
+                raise
+            _log_handoff(
+                "Update package download attempt " + str(attempt + 1)
+                + " failed; retrying: " + repr(exc)
+            )
+            time.sleep(min(2 ** attempt, 4))
+    raise RuntimeError("The update package could not be downloaded.") from last_error
 
 
 def check_for_update(current_commit, force=False):
@@ -411,14 +452,7 @@ def download_and_launch(release, target_exe, process_id, updater_process_id=0, r
         raise ValueError("The update package size is invalid or exceeds the safety limit.")
 
     _log_handoff("Downloading release package; target=" + str(target_exe))
-    with _request(asset["url"], accept="application/octet-stream") as response:
-        package = response.read(MAX_DOWNLOAD_BYTES + 1)
-    if len(package) > MAX_DOWNLOAD_BYTES:
-        raise ValueError("The downloaded update is larger than the allowed size.")
-    if len(package) != asset["size"]:
-        raise ValueError("The downloaded update is incomplete. Your current version was not changed.")
-    if hashlib.sha256(package).hexdigest() != asset["digest"]:
-        raise ValueError("The update checksum does not match GitHub's release checksum.")
+    package = _download_verified_package(asset)
 
     target = Path(target_exe).resolve()
     if target.name.lower() != "vbccpas-soft.exe" or (not repair_mode and not target.is_file()):
