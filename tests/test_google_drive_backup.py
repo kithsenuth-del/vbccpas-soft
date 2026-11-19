@@ -103,7 +103,9 @@ class GoogleDriveBackupTests(unittest.TestCase):
         with sqlite3.connect(target) as conn:
             conn.execute("CREATE TABLE ExistingData (Value TEXT)")
             conn.execute("INSERT INTO ExistingData VALUES ('KEEP AS ROLLBACK')")
-        result = drive.restore_backup(archive, target, key_file)
+        with patch.object(drive, "_store_backup_encryption_key") as store_key:
+            result = drive.restore_backup(archive, target, key_file)
+            store_key.assert_called_once_with(key)
         self.assertEqual(result["report"]["integrity"], "ok")
         self.assertTrue(Path(result["previous_database_backup"]).is_file())
         with sqlite3.connect(target) as conn:
