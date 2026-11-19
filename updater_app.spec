@@ -1,10 +1,14 @@
 # -*- mode: python ; coding: utf-8 -*-
+from PyInstaller.utils.hooks import collect_all
+
+keyring_datas, keyring_binaries, keyring_hiddenimports = collect_all("keyring")
+
 a = Analysis(
     ["updater_app.py"],
     pathex=["."],
-    binaries=[],
-    datas=[("assets", "assets")],
-    hiddenimports=[],
+    binaries=keyring_binaries,
+    datas=keyring_datas + [("assets", "assets")],
+    hiddenimports=keyring_hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
