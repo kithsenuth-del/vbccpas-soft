@@ -38,6 +38,7 @@ def release_payload(tag="build-" + "a" * 40, digest="sha256:" + "b" * 64):
         "prerelease": False,
         "assets": [{
             "name": updater.UPDATE_ASSET,
+            "url": "https://api.github.com/repos/" + updater.REPOSITORY + "/releases/assets/12345",
             "browser_download_url": (
                 "https://github.com/" + updater.REPOSITORY
                 + "/releases/download/" + tag + "/" + updater.UPDATE_ASSET
