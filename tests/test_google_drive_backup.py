@@ -107,11 +107,14 @@ class GoogleDriveBackupTests(unittest.TestCase):
         with sqlite3.connect(target) as conn:
             conn.execute("CREATE TABLE ExistingData (Value TEXT)")
             conn.execute("INSERT INTO ExistingData VALUES ('KEEP AS ROLLBACK')")
+        Path(str(target) + "-wal").write_bytes(b"OLD WAL SIDE-CAR")
         with patch.object(drive, "_store_backup_encryption_key") as store_key:
             result = drive.restore_backup(archive, target, key_file)
             store_key.assert_called_once_with(key)
         self.assertEqual(result["report"]["integrity"], "ok")
         self.assertTrue(Path(result["previous_database_backup"]).is_file())
+        self.assertFalse(Path(str(target) + "-wal").exists())
+        self.assertEqual(Path(result["previous_database_backup"] + "-wal").read_bytes(), b"OLD WAL SIDE-CAR")
         with sqlite3.connect(target) as conn:
             self.assertEqual(conn.execute("SELECT Name FROM Members").fetchone()[0], "TEST ONLY")
         with sqlite3.connect(result["previous_database_backup"]) as conn:
