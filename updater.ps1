@@ -379,8 +379,22 @@ try {
             '-PackageDirectory', ('"' + $PackageDirectory + '"')
         )
         if ($RepairMode) { $arguments += '-RepairMode' }
-        Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $arguments | Out-Null
-        exit 0
+        # The elevated installer must wait for the standalone updater to close
+        # before replacing files. Do not wait here: the GUI updater is waiting
+        # for this handoff to return, so waiting would deadlock both processes.
+        # Exit with a documented handoff code so Python keeps the staged package
+        # and lets the GUI updater close; the elevated process then continues.
+        $elevated = Start-Process -FilePath 'powershell.exe' -Verb RunAs -PassThru -ArgumentList $arguments
+        if (-not $elevated -or $elevated.Id -le 0) {
+            throw 'Windows did not start the elevated VBCCPAS installer.'
+        }
+        Add-Content -LiteralPath $logPath -Value ("[{0}] Elevated installer accepted by Windows (PID {1}); waiting for the standalone updater to close." -f (Get-Date -Format o), $elevated.Id)
+        Start-Sleep -Milliseconds 500
+        $elevated.Refresh()
+        if ($elevated.HasExited -and $elevated.ExitCode -ne 0) {
+            throw ('The elevated installer exited during startup with code ' + $elevated.ExitCode + '.')
+        }
+        exit 3010
     }
 
     Add-Content -LiteralPath $logPath -Value ("[{0}] Waiting for the installed application to close normally." -f (Get-Date -Format o))
