@@ -123,7 +123,7 @@ class GoogleDriveBackupTests(unittest.TestCase):
             conn.execute("CREATE TABLE ExistingData (Value TEXT)")
             conn.execute("INSERT INTO ExistingData VALUES ('UNCHANGED')")
         key_file = self.root / "recovery.key"
-        key_file.write_text("VBCCPAS-RECOVERY-KEY-1\\n" + key.hex() + "\\n", encoding="utf-8")
+        key_file.write_text("VBCCPAS-RECOVERY-KEY-1\n" + key.hex() + "\n", encoding="utf-8")
         with self.assertRaises(Exception):
             drive.restore_backup(archive, target, recovery_key_file=key_file)
         with sqlite3.connect(target) as conn:
