@@ -437,6 +437,9 @@ class UnifiedApp(desktop.App):
                 )
             except Exception as exc:
                 self._drive_task_finished(False, "Google Drive backup failed", str(exc))
+            finally:
+                if backup_path:
+                    Path(backup_path).unlink(missing_ok=True)
         threading.Thread(target=worker, daemon=True).start()
 
 
@@ -617,6 +620,7 @@ class UnifiedApp(desktop.App):
         self._drive_backup_running = True
 
         def worker():
+            backup_path = None
             try:
                 local_dir = drive_backup.user_data_dir() / "LocalBackups"
                 backup_path, report = drive_backup.create_backup(desktop.DB_PATH, local_dir)
@@ -634,6 +638,8 @@ class UnifiedApp(desktop.App):
                     + str(exc)
                 )
             finally:
+                if backup_path:
+                    Path(backup_path).unlink(missing_ok=True)
                 self._drive_backup_running = False
                 try:
                     self.root.after(24 * 60 * 60 * 1000, self._maybe_run_scheduled_drive_backup)
