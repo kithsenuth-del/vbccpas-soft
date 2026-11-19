@@ -22,6 +22,7 @@ MAX_DOWNLOAD_BYTES = 250 * 1024 * 1024
 MAX_EXTRACTED_FILE_BYTES = 250 * 1024 * 1024
 MAX_EXTRACTED_TOTAL_BYTES = 500 * 1024 * 1024
 MAX_PACKAGE_FILES = 10000
+ELEVATED_HANDOFF_EXIT_CODE = 3010
 PROTECTED_PATH_PARTS = {
     "society.db", "society.db-wal", "society.db-shm", "society.db-journal",
     "backups", "exports", "logs", "user-data", "user_data", ".vbccpas-data",
@@ -424,6 +425,15 @@ def download_and_launch(release, target_exe, process_id, updater_process_id=0, r
                 if isinstance(early_exit, int):
                     _log_handoff("PowerShell exited during startup check; PID=" + str(child.pid)
                                  + "; exit_code=" + str(early_exit))
+                    if early_exit == ELEVATED_HANDOFF_EXIT_CODE:
+                        # updater.ps1 successfully started its UAC-elevated
+                        # copy, which waits for this GUI updater to close.
+                        # Keep the extracted package alive for that process.
+                        _log_handoff(
+                            "Elevated PowerShell installer accepted by Windows; "
+                            "preserving staged package for the elevated process."
+                        )
+                        return
                     if early_exit != 0:
                         raise RuntimeError(
                             "The PowerShell installer exited immediately with code "
