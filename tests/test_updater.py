@@ -288,7 +288,7 @@ class UpdaterTests(unittest.TestCase):
 
     def test_rejects_untrusted_download_url(self):
         payload = release_payload()
-        payload["assets"][0]["browser_download_url"] = "https://example.com/update.zip"
+        payload["assets"][0]["url"] = "https://example.com/update.zip"
         with patch.object(updater, "_request", return_value=FakeResponse(payload)):
             with self.assertRaisesRegex(ValueError, "download address"):
                 updater.check_for_update("c" * 40)
