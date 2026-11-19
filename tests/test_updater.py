@@ -408,33 +408,46 @@ class UpdaterTests(unittest.TestCase):
         request = open_url.call_args.args[0]
         self.assertEqual(request.get_header("Authorization"), "Bearer github_pat_test_token")
 
-    def test_github_token_is_verified_against_the_exact_private_repository(self):
+    def test_github_token_is_verified_against_the_exact_private_release(self):
         class Response:
             def __enter__(self):
                 return self
             def __exit__(self, *_args):
                 return False
             def read(self, _limit=-1):
-                return json.dumps({"full_name": updater.REPOSITORY, "private": True}).encode("utf-8")
+                return json.dumps({
+                    "tag_name": "build-" + "a" * 40,
+                    "draft": False,
+                    "prerelease": False,
+                    "assets": [{
+                        "name": updater.UPDATE_ASSET,
+                        "url": "https://api.github.com/repos/" + updater.REPOSITORY + "/releases/assets/123",
+                    }],
+                }).encode("utf-8")
         with patch.object(updater.urllib.request, "urlopen", return_value=Response()) as open_url:
             self.assertTrue(updater.validate_github_token("github_pat_valid_test_token_123456"))
         request = open_url.call_args.args[0]
         self.assertEqual(request.get_header("Authorization"), "Bearer github_pat_valid_test_token_123456")
-        self.assertEqual(request.full_url, "https://api.github.com/repos/" + updater.REPOSITORY)
+        self.assertEqual(request.full_url, updater.RELEASE_API)
 
-    def test_github_token_rejects_access_to_the_wrong_repository(self):
+    def test_github_token_rejects_release_without_the_windows_package(self):
         class Response:
             def __enter__(self):
                 return self
             def __exit__(self, *_args):
                 return False
             def read(self, _limit=-1):
-                return json.dumps({"full_name": "someone/else", "private": True}).encode("utf-8")
+                return json.dumps({
+                    "tag_name": "build-" + "a" * 40,
+                    "draft": False,
+                    "prerelease": False,
+                    "assets": [],
+                }).encode("utf-8")
         with patch.object(updater.urllib.request, "urlopen", return_value=Response()):
-            with self.assertRaisesRegex(ValueError, "different repository"):
+            with self.assertRaisesRegex(ValueError, "package is unavailable"):
                 updater.validate_github_token("github_pat_valid_test_token_123456")
 
-    def test_github_token_is_saved_only_after_repository_validation(self):
+    def test_github_token_is_saved_only_after_release_validation(self):
         class FakeKeyring:
             def __init__(self):
                 self.saved = None
