@@ -83,7 +83,7 @@ class FakeResponse:
 
 package = Path(sys.argv[2]).read_bytes()
 target = Path(sys.argv[3])
-updater._request = lambda _url: FakeResponse(package)
+updater._request = lambda _url, **_kwargs: FakeResponse(package)
 release = {"_update_asset": {
     "url": "https://github.com/kithsenuth-del/vbccpas-soft/releases/download/test/VBCCPAS-Soft-Windows.zip",
     "size": len(package),
