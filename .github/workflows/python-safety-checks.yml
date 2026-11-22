@@ -1,4 +1,8 @@
 name: Python and passkey safety checks
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
 
 on:
   push:

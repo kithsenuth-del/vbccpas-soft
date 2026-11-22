@@ -23,7 +23,7 @@ def _log(message):
         root.mkdir(parents=True, exist_ok=True)
         from datetime import datetime
         with (root / "updater-launch.log").open("a", encoding="utf-8") as stream:
-            stream.write(f"[{datetime.now().astimezone().isoformat()}] {message}\\n")
+            stream.write(f"[{datetime.now().astimezone().isoformat()}] {message}\n")
     except Exception:
         pass
 
@@ -40,6 +40,7 @@ class UpdaterWindow:
         root.geometry("570x455")
         root.minsize(520, 420)
         root.configure(bg="#111214")
+        root.protocol("WM_DELETE_WINDOW", self.close_window)
         self.style = ttk.Style(root)
         self.style.theme_use("clam")
         self.style.configure(
@@ -83,6 +84,9 @@ class UpdaterWindow:
         self.progress.pack(fill=tk.X, pady=(0, 16))
         actions = tk.Frame(panel, bg="#242528")
         actions.pack(anchor="e")
+        self.access_button = ttk.Button(actions, text="Configure GitHub Access",
+                                         command=self.configure_github_access)
+        self.access_button.pack(side=tk.LEFT, padx=(0, 8))
         self.repair_button = ttk.Button(actions, text="Repair Installation",
                                          command=self.start_repair)
         self.repair_button.pack(side=tk.LEFT, padx=(0, 8))
@@ -102,6 +106,17 @@ class UpdaterWindow:
                 self.status.set("Repair mode: the latest complete release will be reinstalled.")
             self.root.after(350, self.check_updates)
 
+    def close_window(self):
+        if self.busy:
+            messagebox.showwarning(
+                "Update in progress",
+                "VBCCPAS Soft is still preparing or applying the update. "
+                "Keep this window open until the operation finishes.",
+                parent=self.root,
+            )
+            return
+        self.root.destroy()
+
     def set_busy(self, busy, message):
         self.busy = busy
         self.status.set(message)
@@ -110,8 +125,84 @@ class UpdaterWindow:
         self.check_button.configure(state=tk.DISABLED if check_disabled else tk.NORMAL)
         self.repair_button.configure(state=tk.DISABLED if busy else tk.NORMAL)
 
+
+    def configure_github_access(self):
+        if self.busy:
+            return
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Private GitHub Update Access")
+        dialog.geometry("540x310")
+        dialog.resizable(False, False)
+        dialog.transient(self.root)
+        dialog.grab_set()
+        panel = tk.Frame(dialog, padx=22, pady=20)
+        panel.pack(fill=tk.BOTH, expand=True)
+        tk.Label(
+            panel,
+            text=("VBCCPAS updates are hosted in a private GitHub repository. "
+                  "Each Windows user needs a read-only token for that repository."),
+            wraplength=490, justify="left", anchor="w",
+        ).pack(fill=tk.X, pady=(0, 12))
+        tk.Label(
+            panel,
+            text=("Create a fine-grained personal access token in GitHub Settings. "
+                  "Resource owner: kithsenuth-del; repository: vbccpas-soft; "
+                  "Repository permission: Contents — Read-only. The token is "
+                  "verified and saved only in this Windows user's Credential Manager."),
+            wraplength=490, justify="left", anchor="w",
+        ).pack(fill=tk.X, pady=(0, 12))
+        token_var = tk.StringVar()
+        token_entry = ttk.Entry(panel, textvariable=token_var, show="•", width=68)
+        token_entry.pack(fill=tk.X, pady=(0, 12))
+        token_entry.focus_set()
+        status = tk.StringVar(value="The token is never written to updater logs or repository files.")
+        tk.Label(panel, textvariable=status, wraplength=490, justify="left").pack(fill=tk.X, pady=(0, 12))
+        buttons = tk.Frame(panel)
+        buttons.pack(anchor="e")
+        save_button = ttk.Button(buttons, text="Verify and Save")
+        save_button.pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side=tk.LEFT)
+
+        def finish_success():
+            if dialog.winfo_exists():
+                dialog.destroy()
+            self.status.set("Private GitHub access verified. Checking for the latest update…")
+            self.check_updates()
+
+        def finish_failure(error):
+            if dialog.winfo_exists():
+                save_button.configure(state=tk.NORMAL)
+                token_entry.configure(state=tk.NORMAL)
+                status.set("The token was not saved. Check its repository access and permissions.")
+                messagebox.showerror("GitHub access verification failed", error, parent=dialog)
+
+        def save_token():
+            token = token_var.get().strip()
+            if not token:
+                messagebox.showwarning("GitHub token required", "Paste the read-only GitHub token first.", parent=dialog)
+                return
+            save_button.configure(state=tk.DISABLED)
+            token_entry.configure(state=tk.DISABLED)
+            status.set("Verifying private repository access and saving securely…")
+
+            def worker():
+                try:
+                    updater.save_github_token(token)
+                    self.root.after(0, finish_success)
+                except Exception as exc:
+                    error = str(exc)
+                    self.root.after(0, lambda: finish_failure(error))
+
+            threading.Thread(target=worker, name="VBCCPAS-github-token-check", daemon=True).start()
+
+        save_button.configure(command=save_token)
+        dialog.bind("<Return>", lambda _event: save_token())
+
     def check_updates(self):
         if self.busy:
+            return
+        if not updater.has_github_token():
+            self.configure_github_access()
             return
         self.set_busy(True, "Connecting securely to GitHub and checking the latest release…")
         _log(f"Update check started; target={self.target_exe}; build={BUILD_COMMIT}")

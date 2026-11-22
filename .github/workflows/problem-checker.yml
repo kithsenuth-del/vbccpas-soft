@@ -1,4 +1,8 @@
 name: VBCCPAS simple problem checker
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
 
 on:
   push:
@@ -22,5 +26,5 @@ jobs:
           python-version: "3.11"
       - name: Install application dependencies
         run: python -m pip install -r requirements.txt
-      - name: Run read-only problem checker
-        run: python problem_checker.py
+      - name: Test read-only problem checker against disposable databases
+        run: python tests/test_problem_checker.py

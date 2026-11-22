@@ -18,6 +18,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import main as desktop
 import problem_checker
+import google_drive_backup as drive_backup
 
 
 class UnifiedApp(desktop.App):
@@ -46,6 +47,7 @@ class UnifiedApp(desktop.App):
         if not hasattr(self, "user"):
             return
         self.start_local_server(show_errors=False)
+        self.root.after(10000, self._maybe_run_scheduled_drive_backup)
         if self.passkey_setup_token:
             self.show_passkey_setup()
 
@@ -109,6 +111,23 @@ class UnifiedApp(desktop.App):
                    style="Rounded.TButton").pack(side=tk.LEFT, padx=8)
         ttk.Button(actions, text="Recover Passkey Setup",
                    command=self.recover_passkey_setup,
+                   style="Rounded.TButton").pack(side=tk.LEFT, padx=8)
+        drive_actions = tk.Frame(frame, bg=self.colors["bg"])
+        drive_actions.pack(fill=tk.X, padx=28, pady=(4, 8))
+        ttk.Button(drive_actions, text="Connect to Google Drive",
+                   command=self.connect_google_drive,
+                   style="Rounded.TButton").pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Button(drive_actions, text="Back Up to Google Drive",
+                   command=self.backup_to_google_drive,
+                   style="Rounded.TButton").pack(side=tk.LEFT, padx=8)
+        ttk.Button(drive_actions, text="Export Recovery Key",
+                   command=self.export_drive_recovery_key,
+                   style="Rounded.TButton").pack(side=tk.LEFT, padx=8)
+        ttk.Button(drive_actions, text="Restore Encrypted Backup",
+                   command=self.restore_encrypted_backup,
+                   style="Rounded.TButton").pack(side=tk.LEFT, padx=8)
+        ttk.Button(drive_actions, text="Restore from Google Drive",
+                   command=self.restore_from_google_drive,
                    style="Rounded.TButton").pack(side=tk.LEFT, padx=8)
         self.diagnostic_output = tk.Text(
             frame, height=22, wrap=tk.WORD, bg="#171719", fg="#f3eee6",
@@ -341,6 +360,335 @@ class UnifiedApp(desktop.App):
                 parent=self.root,
             )
 
+
+    def _drive_task_finished(self, success, title, message):
+        def show_result():
+            if success:
+                messagebox.showinfo(title, message, parent=self.root)
+            else:
+                self.start_local_server(show_errors=False)
+                messagebox.showerror(title, message, parent=self.root)
+        self.root.after(0, show_result)
+
+
+    def _drive_restore_finished(self, success, title, message):
+        def show_result():
+            if success:
+                messagebox.showinfo(title, message, parent=self.root)
+                self.close_application()
+            else:
+                try:
+                    self.root.grab_release()
+                except Exception:
+                    pass
+                self.start_local_server(show_errors=False)
+                messagebox.showerror(title, message, parent=self.root)
+        self.root.after(0, show_result)
+
+    def connect_google_drive(self):
+        """Configure the user's desktop OAuth file, then authorise in a worker."""
+        client_file = drive_backup.credentials_path()
+        if not client_file.is_file():
+            selected = filedialog.askopenfilename(
+                parent=self.root, title="Select Google OAuth desktop credentials",
+                filetypes=[("Google OAuth JSON", "*.json"), ("All files", "*.*")],
+            )
+            if not selected:
+                return
+            try:
+                drive_backup.store_oauth_client(selected)
+            except Exception as exc:
+                messagebox.showerror("Google Drive setup failed", str(exc), parent=self.root)
+                return
+
+        def worker():
+            try:
+                service, _ = drive_backup.drive_service()
+                drive_backup._ensure_archive_folder(service)
+                self._drive_task_finished(
+                    True, "Google Drive connected",
+                    "VBCCPAS Soft is authorised. Its private archive folder is ready. "
+                    "Database backups will be encrypted before upload."
+                )
+                self.root.after(3000, self._maybe_run_scheduled_drive_backup)
+            except Exception as exc:
+                self._drive_task_finished(False, "Google Drive connection failed", str(exc))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def backup_to_google_drive(self):
+        """Create, verify, encrypt and upload a consistent SQLite backup."""
+        if getattr(self, "_drive_restore_running", False):
+            return
+        if not os.path.isfile(desktop.DB_PATH):
+            messagebox.showerror("Database not found",
+                                 "The society database does not exist yet.",
+                                 parent=self.root)
+            return
+        if not drive_backup.recovery_key_exported():
+            messagebox.showwarning(
+                "Export the recovery key first",
+                "Before uploading, export the recovery key and keep it separately. "
+                "This is necessary to restore encrypted archives if this Windows profile is lost.",
+                parent=self.root,
+            )
+            return
+        if getattr(self, "_drive_backup_running", False):
+            return
+        if not drive_backup.credentials_path().is_file():
+            messagebox.showwarning(
+                "Connect Google Drive first",
+                "Choose Connect to Google Drive and complete Google's sign-in first.",
+                parent=self.root,
+            )
+            return
+
+        self._drive_backup_running = True
+
+        def worker():
+            backup_path = None
+            try:
+                local_dir = drive_backup.user_data_dir() / "LocalBackups"
+                backup_path, report = drive_backup.create_backup(desktop.DB_PATH, local_dir)
+                uploaded = drive_backup.upload_backup(backup_path, report)
+                drive_backup.mark_scheduled_backup()
+                self._drive_task_finished(
+                    True, "Google Drive backup complete",
+                    "Encrypted backup uploaded and size-verified.\n\n"
+                    + uploaded["name"] + "\n"
+                    + "Original database SHA-256: " + uploaded["sha256"]
+                )
+            except Exception as exc:
+                self._drive_task_finished(False, "Google Drive backup failed", str(exc))
+            finally:
+                if backup_path:
+                    Path(backup_path).unlink(missing_ok=True)
+                self._drive_backup_running = False
+        threading.Thread(target=worker, daemon=True).start()
+
+
+    def export_drive_recovery_key(self):
+        destination = filedialog.asksaveasfilename(
+            parent=self.root, title="Save VBCCPAS backup recovery key",
+            initialfile="VBCCPAS-Backup-Recovery-Key.txt",
+            defaultextension=".txt",
+            filetypes=[("Text files", "*.txt"), ("All files", "*.*")],
+        )
+        if not destination:
+            return
+        try:
+            drive_backup.export_backup_recovery_key(destination)
+            self.root.after(1000, self._maybe_run_scheduled_drive_backup)
+            messagebox.showwarning(
+                "Protect your recovery key",
+                "The recovery key was saved. Keep it somewhere separate and secure, "
+                "such as an encrypted removable drive or secure password vault. "
+                "Anyone with this key and an archive can read the database. "
+                "Do not email it or upload it beside the encrypted backups.",
+                parent=self.root,
+            )
+        except Exception as exc:
+            messagebox.showerror("Recovery key export failed", str(exc), parent=self.root)
+
+    def restore_encrypted_backup(self):
+        if getattr(self, "_drive_backup_running", False) or getattr(self, "_drive_restore_running", False):
+            return
+        archive = filedialog.askopenfilename(
+            parent=self.root, title="Select a VBCCPAS encrypted backup",
+            filetypes=[("VBCCPAS encrypted backups", "*.vbccpas.enc"),
+                       ("All files", "*.*")],
+        )
+        if not archive:
+            return
+        recovery_file = None
+        if messagebox.askyesno(
+            "Use recovery key file?",
+            "Do you want to select your separately saved recovery-key file? "
+            "Choose No to use the key stored in this Windows account.",
+            parent=self.root,
+        ):
+            recovery_file = filedialog.askopenfilename(
+                parent=self.root, title="Select VBCCPAS recovery key",
+                filetypes=[("VBCCPAS recovery key", "*.txt"), ("All files", "*.*")],
+            )
+            if not recovery_file:
+                return
+        if not messagebox.askyesno(
+            "Confirm database restoration",
+            "The current database will be replaced by the selected backup. "
+            "A separate copy of the current database will be preserved first. "
+            "Close other VBCCPAS windows before continuing. Proceed?",
+            parent=self.root,
+        ):
+            return
+
+        self.stop_local_server()
+        self.root.grab_set()
+        self._drive_restore_running = True
+
+        def worker():
+            try:
+                result = drive_backup.restore_backup(
+                    archive, desktop.DB_PATH, recovery_key_file=recovery_file
+                )
+                previous = result.get("previous_database_backup") or "No previous database existed."
+                self._drive_restore_finished(
+                    True, "Database restored",
+                    "The encrypted backup passed authentication and SQLite integrity checks. "
+                    "The previous database was preserved at:\n" + previous
+                    + "\n\nClose and reopen VBCCPAS Soft to reload the restored records."
+                )
+            except Exception as exc:
+                self._drive_restore_finished(False, "Database restoration failed", str(exc))
+            finally:
+                self._drive_restore_running = False
+        threading.Thread(target=worker, daemon=True).start()
+
+
+    def restore_from_google_drive(self):
+        """List the user's Drive archives and restore a selected verified copy."""
+        if getattr(self, "_drive_backup_running", False) or getattr(self, "_drive_restore_running", False):
+            return
+        def worker():
+            try:
+                backups = drive_backup.list_drive_backups()
+                self.root.after(0, lambda: show_backup_picker(backups))
+            except Exception as exc:
+                self._drive_task_finished(False, "Could not list Google Drive backups", str(exc))
+
+        def show_backup_picker(backups):
+            if not backups:
+                messagebox.showinfo("No backups found",
+                                    "No VBCCPAS encrypted backups were found in the Drive archive folder.",
+                                    parent=self.root)
+                return
+            dialog = tk.Toplevel(self.root)
+            dialog.title("Restore from Google Drive")
+            dialog.transient(self.root)
+            dialog.geometry("700x390")
+            ttk.Label(dialog, text="Select the backup to restore",
+                      font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=16, pady=12)
+            listing = tk.Listbox(dialog, height=12, font=("Segoe UI", 9))
+            listing.pack(fill=tk.BOTH, expand=True, padx=16, pady=8)
+            for item in backups:
+                listing.insert(tk.END, "{}    {} bytes    {}".format(
+                    item.get("name", "Unnamed backup"),
+                    item.get("size", "?"),
+                    item.get("createdTime", ""),
+                ))
+            listing.selection_set(0)
+
+            def restore_selected():
+                selection = listing.curselection()
+                if not selection:
+                    messagebox.showwarning("Select a backup", "Choose a backup first.", parent=dialog)
+                    return
+                selected = backups[selection[0]]
+                if not messagebox.askyesno(
+                    "Confirm database restoration",
+                    "Restore '{}' to this computer? The current database will first be preserved. "
+                    "Close other VBCCPAS windows before continuing.".format(selected.get("name", "backup")),
+                    parent=dialog,
+                ):
+                    return
+                recovery_file = None
+                if messagebox.askyesno(
+                    "Use recovery key file?",
+                    "Select your separately saved recovery-key file? Choose No to use the key "
+                    "stored in this Windows account.",
+                    parent=dialog,
+                ):
+                    recovery_file = filedialog.askopenfilename(
+                        parent=dialog, title="Select VBCCPAS recovery key",
+                        filetypes=[("VBCCPAS recovery key", "*.txt"), ("All files", "*.*")],
+                    )
+                    if not recovery_file:
+                        return
+                dialog.destroy()
+                self.stop_local_server()
+                self.root.grab_set()
+                self._drive_restore_running = True
+
+                def download_and_restore():
+                    try:
+                        archive_name = Path(selected.get("name", "")).name
+                        if not archive_name.endswith(".vbccpas.enc"):
+                            raise ValueError("The selected Drive item is not a VBCCPAS encrypted archive.")
+                        local = drive_backup.user_data_dir() / "LocalBackups" / archive_name
+                        drive_backup.download_drive_backup(selected["id"], local)
+                        expected_size = int(selected.get("size", 0) or 0)
+                        if expected_size and local.stat().st_size != expected_size:
+                            raise IOError("Downloaded backup size does not match Google Drive metadata.")
+                        result = drive_backup.restore_backup(
+                            local, desktop.DB_PATH, recovery_key_file=recovery_file
+                        )
+                        previous = result.get("previous_database_backup") or "No previous database existed."
+                        self._drive_restore_finished(
+                            True, "Database restored",
+                            "The downloaded archive passed authentication and SQLite integrity checks. "
+                            "The previous database was preserved at:\n" + previous
+                            + "\n\nClose and reopen VBCCPAS Soft to reload the restored records."
+                        )
+                    except Exception as exc:
+                        self._drive_restore_finished(False, "Database restoration failed", str(exc))
+                    finally:
+                        self._drive_restore_running = False
+                threading.Thread(target=download_and_restore, daemon=True).start()
+
+            ttk.Button(dialog, text="Restore Selected Backup",
+                       command=restore_selected).pack(anchor="e", padx=16, pady=12)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+
+    def _maybe_run_scheduled_drive_backup(self):
+        """Run at most one automatic encrypted backup per calendar day while logged in."""
+        if getattr(self, "_drive_backup_running", False):
+            return
+        if (not drive_backup.credentials_path().is_file()
+                or not drive_backup.recovery_key_exported()
+                or not os.path.isfile(desktop.DB_PATH)):
+            return
+        try:
+            keyring, *_ = drive_backup._load_google_dependencies()
+            if not keyring.get_password(drive_backup.KEYRING_SERVICE, drive_backup.KEYRING_USER):
+                return
+            if not drive_backup.scheduled_backup_due():
+                self.root.after(24 * 60 * 60 * 1000, self._maybe_run_scheduled_drive_backup)
+                return
+        except Exception:
+            return
+
+        self._drive_backup_running = True
+
+        def worker():
+            backup_path = None
+            try:
+                local_dir = drive_backup.user_data_dir() / "LocalBackups"
+                backup_path, report = drive_backup.create_backup(desktop.DB_PATH, local_dir)
+                uploaded = drive_backup.upload_backup(backup_path, report)
+                drive_backup.mark_scheduled_backup()
+                self._drive_task_finished(
+                    True, "Automatic Google Drive backup complete",
+                    "Today's encrypted database backup was uploaded and verified.\n\n"
+                    + uploaded["name"]
+                )
+            except Exception as exc:
+                self._drive_task_finished(
+                    False, "Automatic Google Drive backup failed",
+                    "The scheduled backup could not be completed. Your local database was not changed.\n\n"
+                    + str(exc)
+                )
+            finally:
+                if backup_path:
+                    Path(backup_path).unlink(missing_ok=True)
+                self._drive_backup_running = False
+                try:
+                    self.root.after(24 * 60 * 60 * 1000, self._maybe_run_scheduled_drive_backup)
+                except Exception:
+                    pass
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def backup_database(self):
         if not os.path.isfile(desktop.DB_PATH):
             messagebox.showerror("Database not found",
@@ -376,6 +724,13 @@ class UnifiedApp(desktop.App):
             return False
 
     def close_application(self):
+        if getattr(self, "_drive_backup_running", False) or getattr(self, "_drive_restore_running", False):
+            messagebox.showwarning(
+                "Database operation in progress",
+                "Please wait until the Google Drive backup or database restoration finishes before closing VBCCPAS Soft.",
+                parent=self.root,
+            )
+            return
         self.stop_local_server()
         self.root.destroy()
 

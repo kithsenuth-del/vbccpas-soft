@@ -174,6 +174,11 @@ def main() -> int:
         default=str(ROOT / "society.db"),
         help="Database file to inspect (read-only; defaults to society.db beside this script)",
     )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Return a failing exit code when warnings are found (recommended for CI/release checks)",
+    )
     args = parser.parse_args()
 
     print("\nVBCCPAS SOFT — SIMPLE PROBLEM CHECKER")
@@ -189,6 +194,9 @@ def main() -> int:
         print("Action needed: review the FAIL items above before using the affected feature.")
         return 1
     if report.warnings:
+        if args.strict:
+            print("Release check failed: strict mode treats warnings as blocking. No data was changed.")
+            return 1
         print("Review the WARN items when convenient. No data was changed.")
     else:
         print("All available checks passed. No data was changed.")

@@ -1,0 +1,20 @@
+# Local society records and generated backups — never commit real user data.
+society.db
+society.db-*
+database_backups/
+backups/
+exports/
+logs/
+user-data/
+user_data/
+.vbccpas-data/
+
+# Python and local environments.
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Generated Windows build output.
+build/
+dist/
