@@ -74,6 +74,7 @@ import updater
 class FakeResponse:
     def __init__(self, payload):
         self.payload = payload
+        self.headers = {}
     def __enter__(self):
         return self
     def __exit__(self, *_args):
