@@ -298,11 +298,6 @@ class App:
 		try:
 			self.brand_logo = tk.PhotoImage(file=os.path.join(assets_dir, "society-logo.gif"))
 			self.root.iconphoto(True, self.brand_logo)
-			self.brand_banner = tk.PhotoImage(file=os.path.join(assets_dir, "society-header.gif"))
-			brand_bar = tk.Frame(root, bg="#000000", height=106)
-			brand_bar.pack(side=tk.TOP, fill=tk.X)
-			brand_bar.pack_propagate(False)
-			ttk.Label(brand_bar, image=self.brand_banner, background="#000000").pack(expand=True)
 		except (tk.TclError, OSError) as exc:
 			print(f"VBCCPAS branding assets could not be loaded: {exc}")
 
